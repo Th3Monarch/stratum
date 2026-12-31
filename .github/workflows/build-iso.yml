@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.3.0'
+        default: '0.4.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -58,9 +58,37 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
-            libdbus-1-dev pkg-config \
+            libdbus-1-dev pkg-config unzip clang \
             debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin \
             grub-common mtools dosfstools parted e2fsprogs qemu-system-x86 ovmf
+          if apt-cache show clang-19 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends clang-19
+          fi
+
+      - name: Install wgpu-native v29.0.1.1 (Linux)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$HOME/.local/wgpu-native"
+          TMP_ZIP="/tmp/wgpu-linux-x86_64-release.zip"
+          TMP_EXT="/tmp/wgpu-extract"
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip" -o "$TMP_ZIP"
+          rm -rf "$TMP_EXT" "$PREFIX"
+          mkdir -p "$TMP_EXT" "$PREFIX/include/webgpu" "$PREFIX/lib" "$PREFIX/bin"
+          unzip -q "$TMP_ZIP" -d "$TMP_EXT"
+          cp "$(find "$TMP_EXT" -type f -name 'webgpu.h' | head -n 1)" "$PREFIX/include/webgpu/webgpu.h"
+          cp "$(find "$TMP_EXT" -type f -name 'wgpu.h' | head -n 1)" "$PREFIX/include/webgpu/wgpu.h"
+          cp "$(find "$TMP_EXT" -type f -name 'libwgpu_native.so' | head -n 1)" "$PREFIX/lib/libwgpu_native.so"
+          CC_BIN="$(command -v clang-19 || command -v clang)"
+          echo "Using compiler: $CC_BIN"
+          cat > "$PREFIX/bin/wgpu-clang" <<EOF
+          #!/bin/sh
+          prefix="${PREFIX}"
+          exec "${CC_BIN}" -DUI_LINUX_HAS_WGPU=1 -I"\$prefix/include" -L"\$prefix/lib" -Wl,-rpath,"\$prefix/lib" -Wl,-rpath,/opt/stratum/lib -Wl,-rpath,'\$ORIGIN/lib' "\$@"
+          EOF
+          chmod +x "$PREFIX/bin/wgpu-clang"
+          echo "BLOOD_CC=$PREFIX/bin/wgpu-clang" >> "$GITHUB_ENV"
+          ls -lh "$PREFIX/include/webgpu" "$PREFIX/lib" "$PREFIX/bin/wgpu-clang"
 
       - name: Install Blood v0.0.29 (Linux)
         shell: bash
@@ -79,14 +107,18 @@ jobs:
           blood pkg fetch
           blood check
           blood test --engine native
-          mkdir -p dist
+          mkdir -p dist/lib
           blood build --release shell -o dist/stratum
-          ls -lh dist/stratum
+          cp "$HOME/.local/wgpu-native/lib/libwgpu_native.so" dist/lib/libwgpu_native.so
+          echo "--- ldd dist/stratum ---"
+          ldd dist/stratum
+          ldd dist/stratum | grep -q "libwgpu_native.so"
+          ls -lh dist/stratum dist/lib/libwgpu_native.so
 
       - name: Build hybrid UEFI + BIOS Live ISO
         shell: bash
         run: |
-          ARGS=(--binary dist/stratum --fonts fonts --version "${{ steps.meta.outputs.version }}" --out dist)
+          ARGS=(--binary dist/stratum --wgpu-lib dist/lib/libwgpu_native.so --fonts fonts --version "${{ steps.meta.outputs.version }}" --out dist)
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.include_firmware }}" == "false" ]]; then
             ARGS+=(--no-firmware)
           fi
@@ -280,11 +312,18 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
+          ## What's Fixed in Hito 4 (\`v0.4.0-os\`)
+          - **Real Linux GPU renderer:** built with \`wgpu-native v29.0.1.1\` via \`BLOOD_CC\` wrapper (\`-DUI_LINUX_HAS_WGPU=1\`), bundling \`libwgpu_native.so\` in \`/opt/stratum/lib/\` and verified with \`ldd\`.
+          - **Auto software-renderer fallback:** \`stratum-session\` and \`labwc/autostart\` automatically retry with \`pixman\` + Mesa \`lavapipe\` when VirtualBox/VM 3D acceleration is disabled.
+          - **Fixed \`sudo\` ownership:** overlay copies with \`--no-preserve=ownership\` + \`chown -R root:root /etc /usr/local/bin\`, verified with \`su - stratum -c "sudo -n true"\`.
+          - **Loop-free recovery shell:** \`[S] Bash shell\` launches \`/bin/bash\` (non-login) so \`.bash_profile\` doesn't re-trigger \`stratum-session\`.
+          - **Clean \`labwc/rc.xml\`:** removed invalid \`ToggleShowDesktop\` binding.
+
           ## Verification
           - Built automatically in GitHub Actions (\`ubuntu-24.04\`), size verified \`< 1.9 GiB\`.
-          - Verified with \`ldd\` inside chroot (zero missing libraries) + \`labwc\`, \`Xwayland\`, \`wine\`, \`wpctl\`, \`nmcli\`, \`stratum-install\`, \`grub-install\`, \`os-prober\`.
-          - Boot-tested in **QEMU + OVMF (UEFI)** from Live ISO (\`STRATUMOS_READY\`).
-          - **End-to-end installed onto a blank 8 GiB virtual disk** via \`stratum-install\` and booted directly from disk with **NO ISO attached** (\`STRATUMOS_INSTALLED_READY\`).
+          - Verified with \`ldd\` inside chroot (zero missing libraries, \`libwgpu_native.so\` linked) + \`sudo -n true\` + \`labwc\`, \`Xwayland\`, \`wine\`, \`wpctl\`, \`nmcli\`, \`stratum-install\`, \`grub-install\`, \`os-prober\`.
+          - Boot-tested in **QEMU + OVMF (UEFI)** from Live ISO (\`STRATUMOS_READY ... wgpu=ok\`).
+          - **End-to-end installed onto a blank 8 GiB virtual disk** via \`stratum-install\` and booted directly from disk with **NO ISO attached** (\`STRATUMOS_INSTALLED_READY ... wgpu=ok\`).
 
           ## Quick Start
           - Disable **Secure Boot** in BIOS/UEFI if booting on real hardware.

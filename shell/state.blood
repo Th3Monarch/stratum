@@ -460,7 +460,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.3.0 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Stratum 0.4.0 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
     let oobe_sentinel = std.path.join(std.path.join(std.path.join(home_dir(), ".config"), "stratum"), "first-boot")

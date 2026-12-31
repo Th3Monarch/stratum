@@ -37,8 +37,5 @@
     <keybind key="W-Up">
       <action name="ToggleMaximize" />
     </keybind>
-    <keybind key="W-d">
-      <action name="ToggleShowDesktop" />
-    </keybind>
   </keyboard>
 </labwc_config>

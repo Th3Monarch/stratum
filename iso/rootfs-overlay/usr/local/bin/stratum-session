@@ -4,7 +4,7 @@ set -u
 CMDLINE="$(cat /proc/cmdline 2>/dev/null || true)"
 if [[ "$CMDLINE" == *"stratum.debug=1"* ]]; then
   echo "StratumOS debug shell requested (stratum.debug=1)."
-  exec /bin/bash -l
+  exec /bin/bash
 fi
 
 export XDG_SESSION_TYPE=wayland
@@ -22,10 +22,20 @@ if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   fi
 fi
 
-if [[ "$CMDLINE" == *"stratum.swrender=1"* || ! -e /dev/dri/renderD128 ]]; then
+SW_MODE=0
+enable_sw_mode() {
+  SW_MODE=1
   export WLR_RENDERER=pixman
   export LIBGL_ALWAYS_SOFTWARE=1
   export WLR_NO_HARDWARE_CURSORS=1
+  if [[ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]]; then
+    export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+    export WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1
+  fi
+}
+
+if [[ "$CMDLINE" == *"stratum.swrender=1"* || ! -e /dev/dri/renderD128 ]]; then
+  enable_sw_mode
 fi
 
 if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
@@ -33,12 +43,25 @@ if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; the
 fi
 
 LOG_FILE="/tmp/stratum-session.log"
+ATTEMPT_LOG="/tmp/stratum-attempt.log"
 
 while true; do
-  echo "[stratum-session] launching labwc + XWayland + stratum ($(date -Is))" >> "$LOG_FILE"
-  dbus-run-session -- labwc >> "$LOG_FILE" 2>&1
-  EXIT_CODE=$?
-  echo "[stratum-session] exited with code ${EXIT_CODE}" >> "$LOG_FILE"
+  echo "[stratum-session] launching labwc + XWayland + stratum (sw_mode=${SW_MODE}) ($(date -Is))" >> "$LOG_FILE"
+  START_TS="$(date +%s)"
+  : > "$ATTEMPT_LOG"
+  dbus-run-session -- labwc 2>&1 | tee "$ATTEMPT_LOG" >> "$LOG_FILE"
+  EXIT_CODE="${PIPESTATUS[0]}"
+  ELAPSED="$(( $(date +%s) - START_TS ))"
+  echo "[stratum-session] exited with code ${EXIT_CODE} after ${ELAPSED}s" >> "$LOG_FILE"
+
+  if [[ "$SW_MODE" -eq 0 ]]; then
+    if [[ "$ELAPSED" -lt 6 ]] || grep -Eiq "No 3D enabled|EGL|failed to create|wlr_renderer|drm" "$ATTEMPT_LOG"; then
+      echo "[stratum-session] GPU init issue detected; auto-falling back to pixman + lavapipe software renderer..." >> "$LOG_FILE"
+      enable_sw_mode
+      continue
+    fi
+  fi
+
   clear
   echo "StratumOS session ended (exit code: ${EXIT_CODE}). Log: ${LOG_FILE}"
   echo ""
@@ -51,7 +74,7 @@ while true; do
   echo ""
   case "${choice,,}" in
     r) continue ;;
-    s) exec /bin/bash -l ;;
+    s) exec /bin/bash ;;
     b) sudo systemctl reboot || sudo reboot ;;
     p) sudo systemctl poweroff || sudo poweroff ;;
     *) continue ;;

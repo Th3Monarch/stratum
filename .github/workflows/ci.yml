@@ -26,7 +26,36 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
-            libdbus-1-dev pkg-config
+            libdbus-1-dev pkg-config unzip clang
+          if apt-cache show clang-19 >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends clang-19
+          fi
+
+      - name: Install wgpu-native v29.0.1.1 (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$HOME/.local/wgpu-native"
+          TMP_ZIP="/tmp/wgpu-linux-x86_64-release.zip"
+          TMP_EXT="/tmp/wgpu-extract"
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip" -o "$TMP_ZIP"
+          rm -rf "$TMP_EXT" "$PREFIX"
+          mkdir -p "$TMP_EXT" "$PREFIX/include/webgpu" "$PREFIX/lib" "$PREFIX/bin"
+          unzip -q "$TMP_ZIP" -d "$TMP_EXT"
+          cp "$(find "$TMP_EXT" -type f -name 'webgpu.h' | head -n 1)" "$PREFIX/include/webgpu/webgpu.h"
+          cp "$(find "$TMP_EXT" -type f -name 'wgpu.h' | head -n 1)" "$PREFIX/include/webgpu/wgpu.h"
+          cp "$(find "$TMP_EXT" -type f -name 'libwgpu_native.so' | head -n 1)" "$PREFIX/lib/libwgpu_native.so"
+          CC_BIN="$(command -v clang-19 || command -v clang)"
+          echo "Using compiler: $CC_BIN"
+          cat > "$PREFIX/bin/wgpu-clang" <<EOF
+          #!/bin/sh
+          prefix="${PREFIX}"
+          exec "${CC_BIN}" -DUI_LINUX_HAS_WGPU=1 -I"\$prefix/include" -L"\$prefix/lib" -Wl,-rpath,"\$prefix/lib" -Wl,-rpath,/opt/stratum/lib -Wl,-rpath,'\$ORIGIN/lib' "\$@"
+          EOF
+          chmod +x "$PREFIX/bin/wgpu-clang"
+          echo "BLOOD_CC=$PREFIX/bin/wgpu-clang" >> "$GITHUB_ENV"
+          ls -lh "$PREFIX/include/webgpu" "$PREFIX/lib" "$PREFIX/bin/wgpu-clang"
 
       - name: Install Blood v0.0.29 (Linux)
         if: runner.os == 'Linux'
@@ -83,6 +112,11 @@ jobs:
         run: |
           mkdir -p dist
           blood build --release shell -o dist/stratum
+          if [[ "$RUNNER_OS" == "Linux" ]]; then
+            echo "--- ldd dist/stratum ---"
+            ldd dist/stratum
+            ldd dist/stratum | grep -q "libwgpu_native.so"
+          fi
 
       - name: Build release binary (Windows)
         if: runner.os == 'Windows'

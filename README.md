@@ -70,13 +70,14 @@ On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console
 - `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
 - `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
 
-## Bootable Live ISO & Disk Installer (StratumOS 0.3.0 — Milestone B)
+## Bootable Live ISO & Disk Installer (StratumOS 0.4.0 — Hito 4)
 
 StratumOS ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)), a real disk installer ([`iso/rootfs-overlay/usr/local/bin/stratum-install`](./iso/rootfs-overlay/usr/local/bin/stratum-install)), and GitHub Actions CI ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) delivering Windows 11 ergonomics on top of the Linux kernel:
 
+- **Real Linux GPU renderer:** compiled with **`wgpu-native v29.0.1.1`** (`-DUI_LINUX_HAS_WGPU=1` via `BLOOD_CC` wrapper) + bundled `libwgpu_native.so` + automatic `pixman` / Mesa `lavapipe` fallback for VirtualBox/VMs without 3D acceleration.
 - **`labwc` + `XWayland` + PipeWire + Wine/DXVK** preinstalled (`< 1.9 GiB` zstd-19 squashfs).
 - Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps), **Stratum Settings**, **Install OS** (Erase Disk + Dual-Boot with Windows via `os-prober`), **First-Boot OOBE**, and click-to-run `.exe`/`.msi` inside **Files**.
-- Verified end-to-end in **QEMU + OVMF (UEFI)**: Live ISO (`STRATUMOS_READY`) **and** installed onto an 8 GiB virtual disk then booted with **no ISO attached** (`STRATUMOS_INSTALLED_READY`).
+- Verified end-to-end in **QEMU + OVMF (UEFI)**: Live ISO (`STRATUMOS_READY ... wgpu=ok`) **and** installed onto an 8 GiB virtual disk then booted with **no ISO attached** (`STRATUMOS_INSTALLED_READY ... wgpu=ok`).
 
 See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), Secure Boot notes, default credentials (`stratum` / `stratum`), and QEMU commands.
 

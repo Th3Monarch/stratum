@@ -1,3 +1,19 @@
 #!/usr/bin/env bash
 systemctl --user start pipewire pipewire-pulse wireplumber >/dev/null 2>&1 || true
-/opt/stratum/stratum --kiosk >> /tmp/stratum-shell.log 2>&1 &
+
+(
+  LOG="/tmp/stratum-shell.log"
+  START_TS="$(date +%s)"
+  /opt/stratum/stratum --kiosk >> "$LOG" 2>&1
+  RC=$?
+  ELAPSED="$(( $(date +%s) - START_TS ))"
+  if [[ "$RC" -ne 0 && "$ELAPSED" -lt 8 ]]; then
+    if [[ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]]; then
+      echo "[autostart] stratum exited rc=${RC} in ${ELAPSED}s; retrying with Mesa lavapipe software Vulkan..." >> "$LOG"
+      VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json \
+        WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER=1 \
+        LIBGL_ALWAYS_SOFTWARE=1 \
+        /opt/stratum/stratum --kiosk >> "$LOG" 2>&1
+    fi
+  fi
+) &

@@ -5,14 +5,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BINARY="${REPO_ROOT}/dist/stratum"
+WGPU_LIB=""
 FONTS_DIR="${REPO_ROOT}/fonts"
-VERSION="0.3.0"
+VERSION="0.4.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --binary) BINARY="$2"; shift 2 ;;
+    --wgpu-lib) WGPU_LIB="$2"; shift 2 ;;
     --fonts) FONTS_DIR="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
@@ -20,6 +22,12 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+
+if [[ -z "$WGPU_LIB" ]]; then
+  for cand in "${REPO_ROOT}/dist/lib/libwgpu_native.so" "${HOME}/.local/wgpu-native/lib/libwgpu_native.so"; do
+    if [[ -f "$cand" ]]; then WGPU_LIB="$cand"; break; fi
+  done
+fi
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "error: iso/build-iso.sh must run as root (use sudo)." >&2
@@ -33,6 +41,11 @@ fi
 
 if [[ ! -f "$FONTS_DIR/geist-regular.ttf" ]]; then
   echo "error: fonts not found at $FONTS_DIR" >&2
+  exit 1
+fi
+
+if [[ -z "$WGPU_LIB" || ! -f "$WGPU_LIB" ]]; then
+  echo "error: libwgpu_native.so not found (pass --wgpu-lib <path>)" >&2
   exit 1
 fi
 
@@ -155,12 +168,15 @@ if chroot "$ROOTFS" apt-cache show dxvk >/dev/null 2>&1; then
 fi
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PKGS[@]}"
 
-echo "==> [4/7] Installing Stratum binary, fonts, overlay & user session..."
-mkdir -p "$ROOTFS/opt/stratum/fonts"
+echo "==> [4/7] Installing Stratum binary, libwgpu_native.so, fonts, overlay & user session..."
+mkdir -p "$ROOTFS/opt/stratum/fonts" "$ROOTFS/opt/stratum/lib" "$ROOTFS/etc/ld.so.conf.d"
 cp "$BINARY" "$ROOTFS/opt/stratum/stratum"
 chmod 0755 "$ROOTFS/opt/stratum/stratum"
+cp "$WGPU_LIB" "$ROOTFS/opt/stratum/lib/libwgpu_native.so"
+chmod 0755 "$ROOTFS/opt/stratum/lib/libwgpu_native.so"
+echo "/opt/stratum/lib" > "$ROOTFS/etc/ld.so.conf.d/stratum.conf"
 ln -sf /opt/stratum/stratum "$ROOTFS/usr/local/bin/stratum"
-cp -a "$FONTS_DIR"/. "$ROOTFS/opt/stratum/fonts/"
+cp -r --no-preserve=ownership "$FONTS_DIR"/. "$ROOTFS/opt/stratum/fonts/"
 
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   if ! id -u stratum >/dev/null 2>&1; then
@@ -172,22 +188,32 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 '
 
-cp -a "$OVERLAY"/. "$ROOTFS/"
-sed -i "s/0\.3\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+cp -r --no-preserve=ownership "$OVERLAY"/. "$ROOTFS/"
+chown -R root:root "$ROOTFS/etc" "$ROOTFS/usr/local/bin"
+chmod 0755 "$ROOTFS/etc/sudoers.d"
+sed -i "s/0\.4\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
 chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
 chown -R 1000:1000 "$ROOTFS/home/stratum"
 chroot "$ROOTFS" systemctl enable stratum-boot-probe.service
 
-echo "==> [5/7] Verifying binary dependencies, tools, cleaning docs & regenerating initramfs..."
+echo "==> [5/7] Verifying binary dependencies, wgpu-native, sudo, tools & initramfs..."
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
+  ldconfig
+  test -f /opt/stratum/lib/libwgpu_native.so
   echo "--- ldd /opt/stratum/stratum ---"
   ldd /opt/stratum/stratum
   if ldd /opt/stratum/stratum | grep -q "not found"; then
     echo "error: missing shared library for /opt/stratum/stratum" >&2
     exit 1
   fi
+  if ! ldd /opt/stratum/stratum | grep -q "libwgpu_native.so"; then
+    echo "error: /opt/stratum/stratum was built without libwgpu_native.so!" >&2
+    exit 1
+  fi
+  echo "--- verifying sudoers ownership & passwordless sudo ---"
+  su - stratum -c "sudo -n true"
   test -f /opt/stratum/fonts/geist-regular.ttf
   command -v labwc >/dev/null
   command -v Xwayland >/dev/null

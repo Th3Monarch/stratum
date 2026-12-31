@@ -648,7 +648,7 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.3.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.4.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
                 v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
@@ -773,7 +773,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("inst_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("inst_hdr_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.row("inst_hdr_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("inst_title", "Install StratumOS 0.3.0 to Disk", title_t)
+                    v.text("inst_title", "Install StratumOS 0.4.0 to Disk", title_t)
                     v.space()
                     v.row("inst_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.RefreshDisks)
@@ -1304,7 +1304,7 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.3.0", sub_t)
+                v.text("sm_ver", "StratumOS 0.4.0", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -1640,7 +1640,7 @@ fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
         v.col("oobe_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 16.0, style: modal_st }) { mut v =>
             v.text("oobe_step", "STEP ${s.oobe_step + 1} OF 3", mono_t)
             if s.oobe_step == 0 {
-                v.text("oobe_t0", "Welcome to StratumOS 0.3.0", title_t)
+                v.text("oobe_t0", "Welcome to StratumOS 0.4.0", title_t)
                 v.text("oobe_s0", "A fast, matte graphite native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
             } else if s.oobe_step == 1 {
                 v.text("oobe_t1", "Personalize Your Desktop", title_t)
