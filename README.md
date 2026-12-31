@@ -70,12 +70,21 @@ On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console
 - `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
 - `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
 
+## Bootable Live ISO (Phase 2)
+
+Stratum ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)) and a GitHub Actions workflow ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) that:
+
+- Bootstraps an Ubuntu 24.04 (`noble`) kernel + Mesa/Vulkan + `cage` Wayland live OS with `stratum --kiosk` autologin on `tty1`.
+- Verifies shared library resolution (`ldd`) inside chroot and boots the final ISO in **QEMU + OVMF (UEFI)** asserting `STRATUMOS_READY`.
+- Publishes `StratumOS-0.1.0-x86_64.iso` and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Th3Monarch/stratum/releases).
+
+See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), Secure Boot notes, default credentials (`stratum` / `stratum`), and QEMU commands.
+
 ## Milestone 2 Roadmap (Next)
 
-- **Bootable Linux session (ISO / QEMU):** run `stratum` fullscreen on a minimal Linux kernel + `wgpu-Vulkan` / Wayland compositor.
-- **Cross-platform CI:** build & test matrix on Windows, macOS, and Linux, plus migrating `hal/package.blood` to Blood `0.0.29`'s `Ffi.links` selector syntax.
-- **Floating drag & resize** directly with mouse pointers and multi-line `ui.View.editor` integration.
-- **Publish to GitHub** (`Th3Monarch/stratum`).
+- **Disk installer (`calamares` / custom Blood installer):** install StratumOS permanently to NVMe/SSD alongside or replacing another OS.
+- **Native macOS telemetry:** replace minimal `stratum_hal_posix.c` macOS stubs for `cpu_pct` and process RSS list.
+- **Ffi.links selector migration:** move `hal/package.blood` to Blood `0.0.29`'s selector syntax.
 
 ## License
 

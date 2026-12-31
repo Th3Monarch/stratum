@@ -1,0 +1,9 @@
+NAME="StratumOS"
+VERSION="0.1.0"
+VERSION_ID="0.1.0"
+PRETTY_NAME="StratumOS 0.1.0 (Blood Native GPU OS)"
+ID=stratumos
+ID_LIKE=ubuntu
+HOME_URL="https://github.com/Th3Monarch/stratum"
+SUPPORT_URL="https://github.com/Th3Monarch/stratum/issues"
+BUG_REPORT_URL="https://github.com/Th3Monarch/stratum/issues"

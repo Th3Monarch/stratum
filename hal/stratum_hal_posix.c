@@ -129,13 +129,34 @@ int64_t stratum_hal_uptime_secs(void) {
     return (int64_t)up;
 }
 
+typedef struct {
+    int32_t pid;
+    int64_t mem_mb;
+    char name[64];
+} StratumProcEntry;
+
+static int64_t read_proc_rss_mb(const char *pid_str, long page_sz) {
+    char path[128];
+    snprintf(path, sizeof(path), "/proc/%s/statm", pid_str);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    unsigned long long size = 0, resident = 0;
+    int ok = fscanf(f, "%llu %llu", &size, &resident);
+    fclose(f);
+    if (ok < 2 || page_sz <= 0) return 0;
+    return (int64_t)((resident * (unsigned long long)page_sz) / (1024ULL * 1024ULL));
+}
+
 int32_t stratum_hal_list_procs(uint8_t *buf, int32_t cap) {
     if (!buf || cap <= 16) return 0;
     DIR *d = opendir("/proc");
     if (!d) return 0;
-    int pos = 0, count = 0;
+    long page_sz = sysconf(_SC_PAGESIZE);
+    if (page_sz <= 0) page_sz = 4096;
+    StratumProcEntry entries[256];
+    int count = 0;
     struct dirent *ent;
-    while ((ent = readdir(d)) != NULL && count < 24) {
+    while ((ent = readdir(d)) != NULL && count < 256) {
         if (!isdigit((unsigned char)ent->d_name[0])) continue;
         char path[128], name[64] = {0};
         snprintf(path, sizeof(path), "/proc/%s/comm", ent->d_name);
@@ -145,14 +166,36 @@ int32_t stratum_hal_list_procs(uint8_t *buf, int32_t cap) {
         fclose(f);
         size_t l = strlen(name);
         if (l > 0 && name[l - 1] == '\n') name[l - 1] = '\0';
-        int rem = cap - pos - 1;
-        if (rem <= 8) break;
-        int n = snprintf((char *)buf + pos, (size_t)rem, "%s\t0\t%s\n", ent->d_name, name);
-        if (n <= 0 || n >= rem) break;
-        pos += n;
+        if (name[0] == '\0') continue;
+        entries[count].pid = (int32_t)atoi(ent->d_name);
+        entries[count].mem_mb = read_proc_rss_mb(ent->d_name, page_sz);
+        snprintf(entries[count].name, sizeof(entries[count].name), "%s", name);
         count++;
     }
     closedir(d);
+
+    for (int i = 0; i < count - 1; i++) {
+        int best = i;
+        for (int j = i + 1; j < count; j++) {
+            if (entries[j].mem_mb > entries[best].mem_mb) best = j;
+        }
+        if (best != i) {
+            StratumProcEntry tmp = entries[i];
+            entries[i] = entries[best];
+            entries[best] = tmp;
+        }
+    }
+
+    int limit = count < 24 ? count : 24;
+    int pos = 0;
+    for (int i = 0; i < limit; i++) {
+        int rem = cap - pos - 1;
+        if (rem <= 8) break;
+        int n = snprintf((char *)buf + pos, (size_t)rem, "%d\t%lld\t%s\n",
+                         entries[i].pid, (long long)entries[i].mem_mb, entries[i].name);
+        if (n <= 0 || n >= rem) break;
+        pos += n;
+    }
     buf[pos] = '\0';
     return (int32_t)pos;
 }
@@ -189,9 +232,11 @@ int32_t stratum_hal_power(int32_t action) {
         setsid();
         if (action == 1) {
             execlp("systemctl", "systemctl", "reboot", (char *)NULL);
+            execlp("sudo", "sudo", "-n", "systemctl", "reboot", (char *)NULL);
             execlp("reboot", "reboot", (char *)NULL);
         } else {
             execlp("systemctl", "systemctl", "poweroff", (char *)NULL);
+            execlp("sudo", "sudo", "-n", "systemctl", "poweroff", (char *)NULL);
             execlp("poweroff", "poweroff", (char *)NULL);
         }
         _exit(127);

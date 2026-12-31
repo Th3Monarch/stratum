@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -u
+
+CMDLINE="$(cat /proc/cmdline 2>/dev/null || true)"
+if [[ "$CMDLINE" == *"stratum.debug=1"* ]]; then
+  echo "StratumOS debug shell requested (stratum.debug=1)."
+  exec /bin/bash -l
+fi
+
+export XDG_SESSION_TYPE=wayland
+export STRATUM_KIOSK=1
+
+if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+  UID_NUM="$(id -u)"
+  if [[ -d "/run/user/${UID_NUM}" && -w "/run/user/${UID_NUM}" ]]; then
+    export XDG_RUNTIME_DIR="/run/user/${UID_NUM}"
+  else
+    export XDG_RUNTIME_DIR="/tmp/stratum-runtime-${UID_NUM}"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 0700 "$XDG_RUNTIME_DIR"
+  fi
+fi
+
+if [[ "$CMDLINE" == *"stratum.swrender=1"* || ! -e /dev/dri/renderD128 ]]; then
+  export WLR_RENDERER=pixman
+  export LIBGL_ALWAYS_SOFTWARE=1
+  export WLR_NO_HARDWARE_CURSORS=1
+fi
+
+if command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt -q; then
+  export WLR_NO_HARDWARE_CURSORS=1
+fi
+
+LOG_FILE="/tmp/stratum-session.log"
+
+while true; do
+  echo "[stratum-session] launching cage + stratum --kiosk ($(date -Is))" >> "$LOG_FILE"
+  cage -s -- /opt/stratum/stratum --kiosk >> "$LOG_FILE" 2>&1
+  EXIT_CODE=$?
+  echo "[stratum-session] exited with code ${EXIT_CODE}" >> "$LOG_FILE"
+  clear
+  echo "StratumOS session ended (exit code: ${EXIT_CODE}). Log: ${LOG_FILE}"
+  echo ""
+  echo "  [R] Restart Stratum"
+  echo "  [S] Bash shell"
+  echo "  [B] Reboot"
+  echo "  [P] Poweroff"
+  echo ""
+  read -r -n 1 -p "Select action [R/S/B/P]: " choice || choice="s"
+  echo ""
+  case "${choice,,}" in
+    r) continue ;;
+    s) exec /bin/bash -l ;;
+    b) sudo systemctl reboot || sudo reboot ;;
+    p) sudo systemctl poweroff || sudo poweroff ;;
+    *) continue ;;
+  esac
+done

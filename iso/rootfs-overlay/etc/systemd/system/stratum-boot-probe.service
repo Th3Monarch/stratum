@@ -1,0 +1,10 @@
+[Unit]
+Description=StratumOS boot verification probe
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'test -x /opt/stratum/stratum && test -f /opt/stratum/fonts/geist-regular.ttf && command -v cage >/dev/null && msg="STRATUMOS_READY kernel=$(uname -r) stratum=ok fonts=ok cage=ok" || msg="STRATUMOS_FAILED"; echo "$msg" > /dev/console 2>/dev/null || true; if [ -w /dev/ttyS0 ]; then echo "$msg" > /dev/ttyS0 2>/dev/null || true; fi'
+
+[Install]
+WantedBy=multi-user.target

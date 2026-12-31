@@ -16,6 +16,8 @@ fn resolve_fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
             if path_exists(std.path.join(cand, "geist-regular.ttf")) { return cand }
         }
     }
+    if path_exists("/opt/stratum/fonts/geist-regular.ttf") { return "/opt/stratum/fonts" }
+    if path_exists("/usr/share/stratum/fonts/geist-regular.ttf") { return "/usr/share/stratum/fonts" }
     "fonts"
 }
 

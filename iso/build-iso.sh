@@ -1,0 +1,224 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+BINARY="${REPO_ROOT}/dist/stratum"
+FONTS_DIR="${REPO_ROOT}/fonts"
+VERSION="0.1.0"
+OUT_DIR="${REPO_ROOT}/dist"
+INCLUDE_FIRMWARE=1
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --binary) BINARY="$2"; shift 2 ;;
+    --fonts) FONTS_DIR="$2"; shift 2 ;;
+    --version) VERSION="$2"; shift 2 ;;
+    --out) OUT_DIR="$2"; shift 2 ;;
+    --no-firmware) INCLUDE_FIRMWARE=0; shift ;;
+    *) echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "error: iso/build-iso.sh must run as root (use sudo)." >&2
+  exit 1
+fi
+
+if [[ ! -f "$BINARY" ]]; then
+  echo "error: Stratum binary not found at $BINARY" >&2
+  exit 1
+fi
+
+if [[ ! -f "$FONTS_DIR/geist-regular.ttf" ]]; then
+  echo "error: fonts not found at $FONTS_DIR" >&2
+  exit 1
+fi
+
+mkdir -p "$OUT_DIR"
+WORK_DIR="$(mktemp -d /tmp/stratum-iso-XXXXXX)"
+ROOTFS="$WORK_DIR/rootfs"
+ISO_ROOT="$WORK_DIR/iso-root"
+OVERLAY="$SCRIPT_DIR/rootfs-overlay"
+RESOLV_BACKUP=""
+
+cleanup() {
+  set +e
+  for mp in dev/pts dev proc sys; do
+    if mountpoint -q "$ROOTFS/$mp"; then
+      umount -lf "$ROOTFS/$mp" >/dev/null 2>&1 || true
+    fi
+  done
+  rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
+
+echo "==> [1/7] Bootstrapping Ubuntu 24.04 (noble) minimal rootfs..."
+debootstrap --arch=amd64 --components=main,universe noble "$ROOTFS" http://archive.ubuntu.com/ubuntu
+
+echo "==> [2/7] Configuring apt sources and bind mounts..."
+cat > "$ROOTFS/etc/apt/sources.list" <<'EOF'
+deb http://archive.ubuntu.com/ubuntu noble main restricted universe multiverse
+deb http://archive.ubuntu.com/ubuntu noble-updates main restricted universe multiverse
+deb http://archive.ubuntu.com/ubuntu noble-security main restricted universe multiverse
+EOF
+
+if [[ -L "$ROOTFS/etc/resolv.conf" || -f "$ROOTFS/etc/resolv.conf" ]]; then
+  RESOLV_BACKUP="$WORK_DIR/resolv.conf.orig"
+  cp -a "$ROOTFS/etc/resolv.conf" "$RESOLV_BACKUP"
+  rm -f "$ROOTFS/etc/resolv.conf"
+fi
+cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
+
+mount --bind /dev "$ROOTFS/dev"
+mount --bind /dev/pts "$ROOTFS/dev/pts"
+mount -t proc proc "$ROOTFS/proc"
+mount -t sysfs sysfs "$ROOTFS/sys"
+
+echo "==> [3/7] Installing Linux kernel, live-boot, cage, Mesa/Vulkan & runtime libs..."
+PKGS=(
+  linux-image-generic
+  live-boot
+  live-boot-initramfs-tools
+  systemd-sysv
+  dbus
+  dbus-user-session
+  polkitd
+  network-manager
+  sudo
+  cage
+  seatd
+  mesa-vulkan-drivers
+  libvulkan1
+  libegl-mesa0
+  libgbm1
+  libgl1-mesa-dri
+  libdrm2
+  libfreetype6
+  libharfbuzz0b
+  libfontconfig1
+  libwayland-client0
+  libwayland-egl1
+  libxkbcommon0
+  libxcb1
+  libxcb-randr0
+  libdbus-1-3
+  ca-certificates
+  curl
+  iproute2
+  iputils-ping
+  nano
+  less
+  procps
+  kbd
+  openssh-client
+  wpasupplicant
+  iw
+  rfkill
+  pciutils
+  usbutils
+  xwayland
+)
+if [[ "$INCLUDE_FIRMWARE" -eq 1 ]]; then
+  PKGS+=(linux-firmware)
+fi
+
+chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get update
+chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PKGS[@]}"
+
+echo "==> [4/7] Installing Stratum binary, fonts, overlay & user session..."
+mkdir -p "$ROOTFS/opt/stratum/fonts"
+cp "$BINARY" "$ROOTFS/opt/stratum/stratum"
+chmod 0755 "$ROOTFS/opt/stratum/stratum"
+ln -sf /opt/stratum/stratum "$ROOTFS/usr/local/bin/stratum"
+cp -a "$FONTS_DIR"/. "$ROOTFS/opt/stratum/fonts/"
+
+chroot "$ROOTFS" /bin/bash -euo pipefail -c '
+  if ! id -u stratum >/dev/null 2>&1; then
+    useradd -m -s /bin/bash -G sudo,video,render,input,audio,netdev,plugdev stratum
+  fi
+  echo "stratum:stratum" | chpasswd
+  systemctl enable NetworkManager.service
+  systemctl enable seatd.service
+  systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
+'
+
+cp -a "$OVERLAY"/. "$ROOTFS/"
+sed -i "s/0\.1\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
+chmod 0755 "$ROOTFS/usr/local/bin/stratum-session"
+chown -R 1000:1000 "$ROOTFS/home/stratum"
+chroot "$ROOTFS" systemctl enable stratum-boot-probe.service
+
+echo "==> [5/7] Verifying binary dependencies & regenerating initramfs..."
+chroot "$ROOTFS" /bin/bash -euo pipefail -c '
+  echo "--- ldd /opt/stratum/stratum ---"
+  ldd /opt/stratum/stratum
+  if ldd /opt/stratum/stratum | grep -q "not found"; then
+    echo "error: missing shared library for /opt/stratum/stratum" >&2
+    exit 1
+  fi
+  test -f /opt/stratum/fonts/geist-regular.ttf
+  command -v cage >/dev/null
+  update-initramfs -u -k all
+  apt-get clean
+  rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+'
+
+if [[ -n "$RESOLV_BACKUP" ]]; then
+  rm -f "$ROOTFS/etc/resolv.conf"
+  cp -a "$RESOLV_BACKUP" "$ROOTFS/etc/resolv.conf"
+fi
+
+# Unmount virtual filesystems before packing squashfs.
+for mp in dev/pts dev proc sys; do
+  umount "$ROOTFS/$mp"
+done
+
+echo "==> [6/7] Packing kernel, initrd & zstd squashfs..."
+mkdir -p "$ISO_ROOT/live" "$ISO_ROOT/boot/grub"
+VMLINUZ="$(find "$ROOTFS/boot" -maxdepth 1 -name 'vmlinuz-*' | sort | tail -n 1)"
+INITRD="$(find "$ROOTFS/boot" -maxdepth 1 -name 'initrd.img-*' | sort | tail -n 1)"
+if [[ -z "$VMLINUZ" || -z "$INITRD" ]]; then
+  echo "error: kernel or initrd missing in $ROOTFS/boot" >&2
+  exit 1
+fi
+cp "$VMLINUZ" "$ISO_ROOT/live/vmlinuz"
+cp "$INITRD" "$ISO_ROOT/live/initrd.img"
+
+mksquashfs "$ROOTFS" "$ISO_ROOT/live/filesystem.squashfs" \
+  -comp zstd -Xcompression-level 15 -b 1M -noappend
+
+cat > "$ISO_ROOT/boot/grub/grub.cfg" <<EOF
+set default="0"
+set timeout=3
+
+menuentry "StratumOS ${VERSION} (Live — Native GPU)" {
+  linux /live/vmlinuz boot=live components quiet console=ttyS0,115200 console=tty0
+  initrd /live/initrd.img
+}
+
+menuentry "StratumOS ${VERSION} (Safe Graphics / VM — Software Renderer)" {
+  linux /live/vmlinuz boot=live components nomodeset stratum.swrender=1 console=ttyS0,115200 console=tty0
+  initrd /live/initrd.img
+}
+
+menuentry "StratumOS ${VERSION} (Debug Shell / Serial Console)" {
+  linux /live/vmlinuz boot=live components stratum.debug=1 console=ttyS0,115200 console=tty0
+  initrd /live/initrd.img
+}
+EOF
+
+ISO_PATH="$OUT_DIR/StratumOS-${VERSION}-x86_64.iso"
+echo "==> [7/7] Building hybrid UEFI + BIOS ISO: $ISO_PATH"
+grub-mkrescue -o "$ISO_PATH" "$ISO_ROOT" -- -volid STRATUMOS
+
+(
+  cd "$OUT_DIR"
+  sha256sum "$(basename "$ISO_PATH")" > SHA256SUMS.txt
+)
+
+echo "==> ISO boot report:"
+xorriso -indev "$ISO_PATH" -report_el_torito plain
+ls -lh "$ISO_PATH" "$OUT_DIR/SHA256SUMS.txt"
