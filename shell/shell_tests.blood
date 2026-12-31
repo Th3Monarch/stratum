@@ -155,3 +155,52 @@ test "start menu, quick settings, store, settings, taskbar minimize/restore, and
         ev_ch.close_drain { move _ => () }
     }
 }
+
+test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let disk_raw = "NAME=\"nvme0n1\" SIZE=\"512G\" MODEL=\"Samsung SSD 980\" TYPE=\"disk\"\nNAME=\"loop0\" SIZE=\"1.3G\" MODEL=\"\" TYPE=\"loop\"\n"
+        let disks = parse_lsblk_disks(disk_raw)
+        assert disks.len() == 1
+        assert disks[0].path == "/dev/nvme0n1"
+        assert disks[0].model == "Samsung SSD 980"
+
+        let part_raw = "NAME=\"nvme0n1p1\" SIZE=\"512M\" FSTYPE=\"vfat\" LABEL=\"EFI\" TYPE=\"part\"\nNAME=\"nvme0n1p2\" SIZE=\"100G\" FSTYPE=\"ext4\" LABEL=\"STRATUM\" TYPE=\"part\"\n"
+        let parts = parse_lsblk_parts(part_raw)
+        assert parts.len() == 2
+        assert parts[0].path == "/dev/nvme0n1p1" && parts[0].fstype == "vfat"
+
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState {}
+
+        handle_msg(mut s, .OpenApp(.Installer), cmd_tx, ev_ch)
+        handle_msg(mut s, .SelectDisk("/dev/nvme0n1"), cmd_tx, ev_ch)
+        handle_msg(mut s, .RequestInstall, cmd_tx, ev_ch)
+        assert s.inst_confirm_open
+
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let sc_ic = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let _ = sc_ic.step_with(s.clone(), mut shell, text, draw)
+        assert sc_ic.rect_of(ui.key("stratum_root").child("ic_layer").child("ic_modal")) is .Some(_)
+
+        handle_msg(mut s, .CancelInstall, cmd_tx, ev_ch)
+        assert !s.inst_confirm_open
+
+        handle_msg(mut s, .OpenOobe, cmd_tx, ev_ch)
+        assert s.oobe_open && s.oobe_step == 0
+        handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
+        assert s.oobe_step == 1
+        let sc_oobe = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let _ = sc_oobe.step_with(s.clone(), mut shell, text, draw)
+        assert sc_oobe.rect_of(ui.key("stratum_root").child("oobe_layer").child("oobe_card")) is .Some(_)
+        handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
+        handle_msg(mut s, .FinishOobe, cmd_tx, ev_ch)
+        assert !s.oobe_open
+
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}

@@ -648,8 +648,18 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.2.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.3.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
+                v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.OpenApp(.Installer))
+                        v.text("set_inst_btnt", "Install StratumOS to Disk", btn_t)
+                    }
+                    v.row("set_oobe_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.OpenOobe)
+                        v.text("set_oobe_btnt", "Re-run Welcome Setup", btn_t)
+                    }
+                }
             }
             v.col("set_desk", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
                 v.text("set_desk_t", "Personalization & Taskbar", title_t)
@@ -695,6 +705,206 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
                     v.row("set_hw_ref", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.RefreshHw)
                         v.text("set_hw_reft", "Refresh Hardware", btn_t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let mono_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, false) })
+    let warn_t = v.style(ui.Style { color: .Some(c_warn()), font: ui_font(f, 11.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let ok_t = v.style(ui.Style { color: .Some(c_ok()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        radius: 8.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.all(12.0),
+    })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(c_bar()),
+        hover_bg: .Some(c_hover()),
+        radius: 6.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let btn_on = v.style(ui.Style {
+        bg: .Some(c_accent_soft()),
+        hover_bg: .Some(c_active()),
+        radius: 6.0,
+        border_w: 0.6,
+        border: .Some(c_border_focus()),
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let pri_st = v.style(ui.Style {
+        bg: .Some(c_accent()),
+        hover_bg: .Some(ui.Color.from_rgb(0x7AB0FF, 1.0)),
+        radius: 6.0,
+        pad: ui.Insets.xy(14.0, 7.0),
+    })
+    let in_st = v.style(ui.Style {
+        bg: .Some(c_canvas()),
+        radius: 6.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(8.0, 0.0),
+    })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        color: .Some(c_ink()),
+        caret_ink: .Some(c_accent()),
+        font: mono_font(f, 11.5, false),
+        pad: ui.Insets.zero(),
+    })
+    let row_st = v.style(ui.Style { hover_bg: .Some(c_hover()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let row_on = v.style(ui.Style { bg: .Some(c_accent_soft()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let pri_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x0A0A0D, 1.0)), font: ui_font(f, 12.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD), text_trim: .Cap })
+    let is_erase = s.inst_mode == "erase"
+
+    v.scroll("inst_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+        v.col("inst_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            v.col("inst_hdr_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
+                v.row("inst_hdr_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("inst_title", "Install StratumOS 0.3.0 to Disk", title_t)
+                    v.space()
+                    v.row("inst_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.RefreshDisks)
+                        v.text("inst_scant", "Scan Disks", btn_t)
+                    }
+                }
+                v.row("inst_modes", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("inst_m_er", ui.Box { w: .Hug, h: .Hug, style: if is_erase { btn_on } else { btn_st } }) { mut v =>
+                        v.on_click(.SetInstallMode("erase"))
+                        v.text("inst_m_ert", "Erase Disk (UEFI + BIOS)", btn_t)
+                    }
+                    v.row("inst_m_db", ui.Box { w: .Hug, h: .Hug, style: if !is_erase { btn_on } else { btn_st } }) { mut v =>
+                        v.on_click(.SetInstallMode("dualboot"))
+                        v.text("inst_m_dbt", "Dual-Boot (Existing Partition)", btn_t)
+                    }
+                }
+            }
+
+            if is_erase {
+                v.col("inst_disk_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
+                    v.text("inst_d_t", "Target Disk", title_t)
+                    if s.inst_disks.len() == 0 {
+                        v.text("inst_d_empty", "Click 'Scan Disks' while booted from StratumOS Live USB/ISO.", sub_t)
+                    } else {
+                        for i in 0..s.inst_disks.len() {
+                            let d = s.inst_disks[i]
+                            let sel = s.inst_disk == d.path
+                            v.row("idsk_${i}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: if sel { row_on } else { row_st } }) { mut v =>
+                                v.on_click(.SelectDisk(d.path.clone()))
+                                v.text("idskp_${i}", d.path, mono_t)
+                                v.text("idsks_${i}", d.size, btn_t)
+                                v.space()
+                                v.text("idskm_${i}", d.model, sub_t)
+                            }
+                        }
+                    }
+                }
+            } else {
+                v.col("inst_part_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
+                    v.text("inst_p_t", "Dual-Boot Partitions", title_t)
+                    v.text("inst_p_note", "Windows NTFS partitions are never touched; GRUB adds Windows Boot Manager via os-prober.", warn_t)
+                    v.text("inst_rp_l", "Root Partition (formatted as ext4): ${if s.inst_root_part.is_empty() { "none" } else { s.inst_root_part }}", mono_t)
+                    v.text("inst_ep_l", "EFI Partition (kept untouched, FAT32): ${if s.inst_efi_part.is_empty() { "none" } else { s.inst_efi_part }}", mono_t)
+                    let pcap = if s.inst_parts.len() > 10 { 10 } else { s.inst_parts.len() }
+                    for i in 0..pcap {
+                        let p = s.inst_parts[i]
+                        let is_r = s.inst_root_part == p.path
+                        let is_e = s.inst_efi_part == p.path
+                        v.row("ipt_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: if is_r || is_e { row_on } else { row_st } }) { mut v =>
+                            v.text("iptp_${i}", "${p.path} (${p.size} ${p.fstype})", mono_t)
+                            v.space()
+                            v.row("iptr_${i}", ui.Box { w: .Hug, h: .Hug, style: if is_r { btn_on } else { btn_st } }) { mut v =>
+                                v.on_click(.SelectRootPart(p.path.clone()))
+                                v.text("iptrt_${i}", "Root", btn_t)
+                            }
+                            v.row("ipte_${i}", ui.Box { w: .Hug, h: .Hug, style: if is_e { btn_on } else { btn_st } }) { mut v =>
+                                v.on_click(.SelectEfiPart(p.path.clone()))
+                                v.text("iptet_${i}", "EFI", btn_t)
+                            }
+                        }
+                    }
+                }
+            }
+
+            v.col("inst_acct_c", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+                v.text("inst_a_t", "Account & System", title_t)
+                v.row("inst_a_r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.col("inst_u_g", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("inst_u_l", "Username", sub_t)
+                        v.row("inst_u_b", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, style: in_st }) { mut v =>
+                            v.field("inst_u_in", "stratum", s.inst_user, ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: fld_st }, { move val => Msg.SetInstUser { value: move val } })
+                        }
+                    }
+                    v.col("inst_pw_g", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("inst_pw_l", "Password", sub_t)
+                        v.row("inst_pw_b", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, style: in_st }) { mut v =>
+                            v.field("inst_pw_in", "stratum", s.inst_pass, ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: fld_st }, { move val => Msg.SetInstPass { value: move val } })
+                        }
+                    }
+                }
+                v.row("inst_a_r2", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.col("inst_h_g", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("inst_h_l", "Hostname", sub_t)
+                        v.row("inst_h_b", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, style: in_st }) { mut v =>
+                            v.field("inst_h_in", "stratum-pc", s.inst_host, ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: fld_st }, { move val => Msg.SetInstHost { value: move val } })
+                        }
+                    }
+                    v.col("inst_tz_g", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.text("inst_tz_l", "Timezone", sub_t)
+                        v.row("inst_tz_b", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, style: in_st }) { mut v =>
+                            v.field("inst_tz_in", "UTC", s.inst_tz, ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: fld_st }, { move val => Msg.SetInstTz { value: move val } })
+                        }
+                    }
+                }
+                v.row("inst_tz_p", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    v.row("tz_utc", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.SetInstTz { value: "UTC" })
+                        v.text("tz_utct", "UTC", sub_t)
+                    }
+                    v.row("tz_ccs", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.SetInstTz { value: "America/Caracas" })
+                        v.text("tz_ccst", "Caracas", sub_t)
+                    }
+                    v.row("tz_ny", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.SetInstTz { value: "America/New_York" })
+                        v.text("tz_nyt", "New York", sub_t)
+                    }
+                    v.row("tz_mad", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.SetInstTz { value: "Europe/Madrid" })
+                        v.text("tz_madt", "Madrid", sub_t)
+                    }
+                }
+            }
+
+            v.rect("inst_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+            v.row("inst_act_r", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                if !s.inst_status.is_empty() {
+                    v.text("inst_stat_t", s.inst_status, if s.inst_done { ok_t } else { sub_t })
+                }
+                v.space()
+                if s.inst_done {
+                    v.row("inst_reb", ui.Box { w: .Hug, h: .Hug, style: pri_st }) { mut v =>
+                        v.on_click(.RequestPower(.Reboot))
+                        v.text("inst_rebt", "Reboot Now", pri_t)
+                    }
+                } else {
+                    v.row("inst_go", ui.Box { w: .Hug, h: .Hug, style: if s.inst_busy { btn_st } else { pri_st } }) { mut v =>
+                        if !s.inst_busy {
+                            v.on_click(.RequestInstall)
+                        }
+                        v.text("inst_got", if s.inst_busy { "Installing..." } else { "Install StratumOS" }, if s.inst_busy { btn_t } else { pri_t })
                     }
                 }
             }
@@ -788,6 +998,7 @@ fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, mut v: ui.View<M
             .Monitor => draw_monitor_body(s, mut v),
             .Store => draw_store_body(s, mut v),
             .Settings => draw_settings_body(s, mut v),
+            .Installer => draw_installer_body(s, mut v),
         }
     }
     if floating {
@@ -1086,10 +1297,14 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
                     v.on_click(.ToggleFullscreen)
                     v.text("sm_q_fst", "Fullscreen (F11)", sub_t)
                 }
+                v.row("sm_q_inst", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.OpenApp(.Installer))
+                    v.text("sm_q_instt", "Install OS", sub_t)
+                }
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.2.0", sub_t)
+                v.text("sm_ver", "StratumOS 0.3.0", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -1349,6 +1564,125 @@ fn draw_power_confirm(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
+fn draw_install_confirm(s: AppState, mut v: ui.View<Msg>) {
+    if !s.inst_confirm_open { return }
+    let f = s.fonts_loaded
+    let target_desc = if s.inst_mode == "erase" {
+        "ERASE ENTIRE DISK: ${s.inst_disk}"
+    } else {
+        "FORMAT ${s.inst_root_part} (ext4), keep EFI ${s.inst_efi_part}"
+    }
+    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let modal_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_win_hdr()),
+        radius: 12.0,
+        border_w: 0.8,
+        border: .Some(ui.Color.from_rgb(0xEF4444, 0.55)),
+        pad: ui.Insets.all(20.0),
+    })
+    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let target_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF87171, 1.0)), font: mono_font(f, 12.0, true) })
+    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
+    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.85)), hover_bg: .Some(c_err()), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+
+    v.col("ic_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.CancelInstall)
+    }
+    v.col("ic_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: layer_st }) { mut v =>
+        v.col("ic_modal", ui.Box { w: .Fixed(420.0), h: .Hug, gap: 12.0, style: modal_st }) { mut v =>
+            v.on_click(.Noop)
+            v.text("ic_title", "Confirm StratumOS Installation", title_t)
+            v.text("ic_tgt", target_desc, target_t)
+            v.text("ic_sub", "This action modifies disk partitions permanently. Back up important data before continuing.", sub_t)
+            v.row("ic_btns", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                v.row("ic_no", ui.Box { w: .Hug, h: .Hug, style: cancel_st }) { mut v =>
+                    v.on_click(.CancelInstall)
+                    v.text("ic_no_t", "Cancel", btn_t)
+                }
+                v.row("ic_yes", ui.Box { w: .Hug, h: .Hug, style: ok_st }) { mut v =>
+                    v.on_click(.ConfirmInstall)
+                    v.text("ic_yes_t", "Confirm & Install", btn_t)
+                }
+            }
+        }
+    }
+}
+
+fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
+    if !s.oobe_open { return }
+    let f = s.fonts_loaded
+    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let modal_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_win_hdr()),
+        radius: 14.0,
+        border_w: 0.8,
+        border: .Some(c_border_focus()),
+        pad: ui.Insets.all(24.0),
+    })
+    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 20.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let mono_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, true) })
+    let btn_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
+    let pri_st = v.style(ui.Style { overlay: true, bg: .Some(c_accent()), hover_bg: .Some(ui.Color.from_rgb(0x7AB0FF, 1.0)), radius: 7.0, pad: ui.Insets.xy(16.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let pri_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x0A0A0D, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+
+    v.col("oobe_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.Noop)
+    }
+    v.col("oobe_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: layer_st }) { mut v =>
+        v.col("oobe_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 16.0, style: modal_st }) { mut v =>
+            v.text("oobe_step", "STEP ${s.oobe_step + 1} OF 3", mono_t)
+            if s.oobe_step == 0 {
+                v.text("oobe_t0", "Welcome to StratumOS 0.3.0", title_t)
+                v.text("oobe_s0", "A fast, matte graphite native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
+            } else if s.oobe_step == 1 {
+                v.text("oobe_t1", "Personalize Your Desktop", title_t)
+                v.text("oobe_s1", "Choose taskbar alignment and default window layout. You can change these anytime in Settings.", sub_t)
+                v.row("oobe_p_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("oobe_al", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.ToggleTaskbarAlign)
+                        v.text("oobe_alt", "Taskbar: ${s.config.taskbar_align}", btn_t)
+                    }
+                    v.row("oobe_lay", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.ToggleLayout)
+                        v.text("oobe_layt", "Layout: ${wm.layout_name(s.wm.layout)}", btn_t)
+                    }
+                }
+            } else {
+                v.text("oobe_t2", "You're Ready to Go", title_t)
+                v.text("oobe_s2", "Network: ${s.net_status}   |   Audio: ${s.vol_pct}%   |   Wine: ${if s.wine_ready { "Ready" } else { "Check Settings" }}", mono_t)
+                v.text("oobe_s2b", "Open Start to launch apps, Stratum Store for 1-click installs, or Files to run Windows .exe programs.", sub_t)
+            }
+            v.row("oobe_nav", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                if s.oobe_step > 0 {
+                    v.row("oobe_bk", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.OobeBack)
+                        v.text("oobe_bkt", "Back", btn_t)
+                    }
+                }
+                if s.oobe_step < 2 {
+                    v.row("oobe_nx", ui.Box { w: .Hug, h: .Hug, style: pri_st }) { mut v =>
+                        v.on_click(.OobeNext)
+                        v.text("oobe_nxt", "Continue", pri_t)
+                    }
+                } else {
+                    v.row("oobe_fn", ui.Box { w: .Hug, h: .Hug, style: pri_st }) { mut v =>
+                        v.on_click(.FinishOobe)
+                        v.text("oobe_fnt", "Finish Setup", pri_t)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn draw_lock_screen(s: AppState, mut v: ui.View<Msg>) {
     if !s.locked { return }
     let f = s.fonts_loaded
@@ -1407,6 +1741,8 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
         draw_palette(s, mut v)
         draw_power_menu(s, mut v)
         draw_power_confirm(s, mut v)
+        draw_install_confirm(s, mut v)
+        draw_oobe_overlay(s, mut v)
         draw_lock_screen(s, mut v)
         if !s.toast.is_empty() {
             let toast_st = v.style(ui.Style {

@@ -19,6 +19,7 @@ Bootable hybrid **UEFI + Legacy BIOS** live image delivering a **Windows 11-ergo
 - **Taskbar & Start Menu:** centered bottom `48px` taskbar (toggleable to Left in Settings / Quick Settings), Start Menu with pinned apps and power controls, and Quick Settings (`nmcli` Wi-Fi + `wpctl` PipeWire audio).
 - **Windows `.exe` / `.msi` support:** click any `.exe` or `.msi` inside **Stratum Files** to run it via `stratum-wine-run` (Wine 64-bit prefix `~/.stratum-wine`, DXVK DLL overrides enabled when present). Logs: `/tmp/stratum-wine.log`.
 - **Stratum Store:** 1-click non-snap `.deb` installer for GNOME Web, VLC, GIMP, LibreOffice Writer, dev tools, and system utilities.
+- **Real Disk Installer (`Install OS`):** install permanently to SSD/NVMe in **Erase Disk (GPT: BIOS boot + 512 MiB EFI + ext4 root)** or **Dual-Boot (Existing Partition)** mode — preserves existing Windows EFI & NTFS partitions and adds Windows Boot Manager via `os-prober`, then launches the 3-step **First-Boot Welcome (OOBE)** on first startup from disk.
 
 ## Flashing to a USB Drive (Real PC / BIOS)
 
@@ -27,7 +28,7 @@ Bootable hybrid **UEFI + Legacy BIOS** live image delivering a **Windows 11-ergo
 - **Windows:** use [Rufus](https://rufus.ie/) in **DD Image mode** (or [BalenaEtcher](https://etcher.balena.io/) / [Ventoy](https://www.ventoy.net/)).
 - **Linux / macOS:**
   ```bash
-  sudo dd if=StratumOS-0.2.0-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+  sudo dd if=StratumOS-0.3.0-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
   ```
 
 ## Testing in QEMU
@@ -36,6 +37,6 @@ Bootable hybrid **UEFI + Legacy BIOS** live image delivering a **Windows 11-ergo
 qemu-system-x86_64 \
   -m 2048 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-  -cdrom dist/StratumOS-0.2.0-x86_64.iso \
+  -cdrom dist/StratumOS-0.3.0-x86_64.iso \
   -vga std -serial stdio
 ```

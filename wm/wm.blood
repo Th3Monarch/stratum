@@ -10,6 +10,7 @@ pub enum AppKind {
     Monitor,
     Store,
     Settings,
+    Installer,
 }
 
 pub fn app_title(kind: AppKind) -> str {
@@ -20,6 +21,7 @@ pub fn app_title(kind: AppKind) -> str {
         .Monitor => "Monitor",
         .Store => "Store",
         .Settings => "Settings",
+        .Installer => "Install OS",
     }
 }
 

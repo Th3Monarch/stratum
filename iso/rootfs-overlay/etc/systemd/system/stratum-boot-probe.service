@@ -4,7 +4,7 @@ After=multi-user.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'ok=1; s=fail; f=fail; l=fail; w=fail; a=fail; n=fail; [ -x /opt/stratum/stratum ] && s=ok || ok=0; [ -f /opt/stratum/fonts/geist-regular.ttf ] && f=ok || ok=0; command -v labwc >/dev/null && l=ok || ok=0; (command -v wine64 >/dev/null || command -v wine >/dev/null) && w=ok || ok=0; command -v wpctl >/dev/null && a=ok || ok=0; command -v nmcli >/dev/null && n=ok || ok=0; if [ "$ok" -eq 1 ]; then msg="STRATUMOS_READY kernel=$(uname -r) stratum=$s fonts=$f labwc=$l wine=$w audio=$a net=$n"; else msg="STRATUMOS_FAILED stratum=$s fonts=$f labwc=$l wine=$w audio=$a net=$n"; fi; echo "$msg" > /dev/console 2>/dev/null || true; if [ -w /dev/ttyS0 ]; then echo "$msg" > /dev/ttyS0 2>/dev/null || true; fi'
+ExecStart=/bin/sh -c 'ok=1; s=fail; f=fail; l=fail; w=fail; a=fail; n=fail; i=fail; [ -x /opt/stratum/stratum ] && s=ok || ok=0; [ -f /opt/stratum/fonts/geist-regular.ttf ] && f=ok || ok=0; command -v labwc >/dev/null && l=ok || ok=0; (command -v wine64 >/dev/null || command -v wine >/dev/null) && w=ok || ok=0; command -v wpctl >/dev/null && a=ok || ok=0; command -v nmcli >/dev/null && n=ok || ok=0; command -v stratum-install >/dev/null && i=ok || ok=0; prefix="STRATUMOS_READY"; [ -f /var/lib/stratum/installed ] && prefix="STRATUMOS_INSTALLED_READY"; if [ "$ok" -eq 1 ]; then msg="$prefix kernel=$(uname -r) stratum=$s fonts=$f labwc=$l wine=$w audio=$a net=$n installer=$i"; else msg="STRATUMOS_FAILED stratum=$s fonts=$f labwc=$l wine=$w audio=$a net=$n installer=$i"; fi; echo "$msg" > /dev/console 2>/dev/null || true; if [ -w /dev/ttyS0 ]; then echo "$msg" > /dev/ttyS0 2>/dev/null || true; fi'
 
 [Install]
 WantedBy=multi-user.target

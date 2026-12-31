@@ -35,6 +35,74 @@ pub struct StoreApp {
     pub apt_pkg: str = "",
 }
 
+pub struct DiskInfo {
+    pub name: str = "",
+    pub path: str = "",
+    pub size: str = "",
+    pub model: str = "",
+}
+
+pub struct PartInfo {
+    pub path: str = "",
+    pub size: str = "",
+    pub fstype: str = "",
+    pub label: str = "",
+}
+
+fn extract_lsblk_kv(line: str, key: str) -> str {
+    let start_needle = "${key}=\""
+    let mid_needle = " ${key}=\""
+    let tail = if line.starts_with(start_needle) {
+        line[start_needle.len()..line.len()].clone()
+    } else {
+        let parts = line.split(mid_needle)
+        if parts.len() < 2 { return "" }
+        parts[1].clone()
+    }
+    let end_parts = tail.split("\"")
+    if end_parts.len() > 0 { end_parts[0].trim().clone() } else { "" }
+}
+
+pub fn parse_lsblk_disks(raw: str) -> Vec<DiskInfo> {
+    let out: Vec<DiskInfo> = []
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let kind = extract_lsblk_kv(t, "TYPE")
+        if kind != "disk" { continue }
+        let name = extract_lsblk_kv(t, "NAME")
+        if name.is_empty() || name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") || name.starts_with("sr") {
+            continue
+        }
+        out.push(DiskInfo {
+            name: name.clone(),
+            path: "/dev/${name}",
+            size: extract_lsblk_kv(t, "SIZE"),
+            model: extract_lsblk_kv(t, "MODEL"),
+        })
+    }
+    out
+}
+
+pub fn parse_lsblk_parts(raw: str) -> Vec<PartInfo> {
+    let out: Vec<PartInfo> = []
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let kind = extract_lsblk_kv(t, "TYPE")
+        if kind != "part" { continue }
+        let name = extract_lsblk_kv(t, "NAME")
+        if name.is_empty() || name.starts_with("loop") { continue }
+        out.push(PartInfo {
+            path: "/dev/${name}",
+            size: extract_lsblk_kv(t, "SIZE"),
+            fstype: extract_lsblk_kv(t, "FSTYPE"),
+            label: extract_lsblk_kv(t, "LABEL"),
+        })
+    }
+    out
+}
+
 pub fn store_catalog() -> Vec<StoreApp> {
     [
         StoreApp {
@@ -91,6 +159,17 @@ pub enum WorkerCmd {
     ConnectWifi { ssid: str, password: str },
     InstallStoreApp { id: str, name: str, apt_pkg: str },
     LaunchWindowsExe { path: str },
+    ScanDisks,
+    RunInstall {
+        mode: str,
+        target_disk: str,
+        root_part: str,
+        efi_part: str,
+        username: str,
+        password: str,
+        hostname: str,
+        timezone: str,
+    },
     Quit,
 }
 
@@ -101,6 +180,8 @@ pub enum WorkerEvent {
     WifiResult { ok: bool, message: str },
     StoreInstallDone { id: str, name: str, ok: bool, summary: str },
     ExeLaunched { name: str, ok: bool, detail: str },
+    DisksScanned { disks: Vec<DiskInfo>, parts: Vec<PartInfo>, note: str },
+    InstallFinished { ok: bool, summary: str },
 }
 
 pub enum PaletteAction {
@@ -156,6 +237,24 @@ pub enum Msg {
     InstallStoreApp(str),
     OpenWineConfig,
     OpenWineFolder,
+    // Disk Installer
+    RefreshDisks,
+    SetInstallMode(str),
+    SelectDisk(str),
+    SelectRootPart(str),
+    SelectEfiPart(str),
+    SetInstUser { value: str },
+    SetInstPass { value: str },
+    SetInstHost { value: str },
+    SetInstTz { value: str },
+    RequestInstall,
+    ConfirmInstall,
+    CancelInstall,
+    // First-Boot OOBE
+    OpenOobe,
+    OobeNext,
+    OobeBack,
+    FinishOobe,
     // Session / Power
     ToggleFullscreen,
     TogglePowerMenu,
@@ -256,6 +355,25 @@ pub struct AppState {
     pub store_busy_id: str = "",
     pub store_status: str = "",
     pub store_installed: Vec<str> = [],
+    // Disk Installer
+    pub inst_mode: str = "erase",
+    pub inst_disks: Vec<DiskInfo> = [],
+    pub inst_parts: Vec<PartInfo> = [],
+    pub inst_disk: str = "",
+    pub inst_root_part: str = "",
+    pub inst_efi_part: str = "",
+    pub inst_user: str = "stratum",
+    pub inst_pass: str = "stratum",
+    pub inst_host: str = "stratum-pc",
+    pub inst_tz: str = "UTC",
+    pub inst_confirm_open: bool = false,
+    pub inst_busy: bool = false,
+    pub inst_done: bool = false,
+    pub inst_status: str = "",
+    // First-Boot OOBE
+    pub oobe_open: bool = false,
+    pub oobe_step: u64 = 0,
+    pub oobe_sentinel_path: str = "",
 }
 
 pub fn home_dir() -> str needs { std.sys.Env } {
@@ -342,9 +460,11 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.2.0 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Stratum 0.3.0 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
+    let oobe_sentinel = std.path.join(std.path.join(std.path.join(home_dir(), ".config"), "stratum"), "first-boot")
+    let oobe_open = try { std.sys.Fs.exists(oobe_sentinel)? } catch { _ => false }
     let f_entries = match list_directory(start_dir) {
         .Ok(es) => es,
         .Err(_) => [],
@@ -364,6 +484,8 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
         files_entries: move f_entries,
         files_err: f_err,
         editor_lines: [""],
+        oobe_open,
+        oobe_sentinel_path: oobe_sentinel,
     }
 }
 
@@ -440,6 +562,7 @@ pub fn palette_items(s: AppState) -> Vec<PaletteItem> {
         PaletteItem { label: "Open Monitor", detail: "CPU / RAM / Procs", action: .OpenApp(.Monitor) },
         PaletteItem { label: "Open Store", detail: "1-click apps", action: .OpenApp(.Store) },
         PaletteItem { label: "Open Settings", detail: "System / Wine", action: .OpenApp(.Settings) },
+        PaletteItem { label: "Install StratumOS to Disk", detail: "SSD / NVMe / Dual-Boot", action: .OpenApp(.Installer) },
         PaletteItem { label: "Edit config.json", detail: "Stratum config", action: .EditConfig },
         PaletteItem { label: "Toggle Tiling / Floating", detail: "Alt+T", action: .ToggleLayout },
         PaletteItem { label: "Toggle Fullscreen", detail: "F11", action: .ToggleFullscreen },
@@ -598,6 +721,20 @@ pub fn handle_msg(
                     .ExeLaunched { name, ok, detail } => {
                         s.toast = if ok { "Launched ${name} (Wine/DXVK)" } else { detail }
                     }
+                    .DisksScanned { disks, parts, note } => {
+                        s.inst_disks = move disks
+                        s.inst_parts = move parts
+                        if s.inst_disk.is_empty() && s.inst_disks.len() > 0 {
+                            s.inst_disk = s.inst_disks[0].path.clone()
+                        }
+                        if !note.is_empty() { s.inst_status = note }
+                    }
+                    .InstallFinished { ok, summary } => {
+                        s.inst_busy = false
+                        s.inst_done = ok
+                        s.inst_status = summary.clone()
+                        s.toast = if ok { "StratumOS installed! You can reboot now." } else { summary }
+                    }
                 }
             }
         }
@@ -734,6 +871,88 @@ pub fn handle_msg(
             }
             refresh_files(mut s, p)
             ensure_app_window(mut s, .Files)
+        }
+        // Disk Installer
+        .RefreshDisks => {
+            s.inst_status = "Scanning disks..."
+            let _ = cmd_tx.try_send(WorkerCmd.ScanDisks)
+        }
+        .SetInstallMode(mode) => {
+            s.inst_mode = move mode
+            s.inst_status = ""
+        }
+        .SelectDisk(path) => {
+            s.inst_disk = move path
+        }
+        .SelectRootPart(path) => {
+            s.inst_root_part = move path
+        }
+        .SelectEfiPart(path) => {
+            s.inst_efi_part = move path
+        }
+        .SetInstUser { value } => s.inst_user = move value
+        .SetInstPass { value } => s.inst_pass = move value
+        .SetInstHost { value } => s.inst_host = move value
+        .SetInstTz { value } => s.inst_tz = move value
+        .RequestInstall => {
+            if s.inst_busy { return }
+            if s.inst_mode == "erase" {
+                if s.inst_disk.trim().is_empty() {
+                    s.inst_status = "Select a target disk first."
+                    return
+                }
+            } else {
+                if s.inst_root_part.trim().is_empty() || s.inst_efi_part.trim().is_empty() {
+                    s.inst_status = "Select both a Root partition (ext4) and EFI partition (FAT32)."
+                    return
+                }
+            }
+            if s.inst_user.trim().is_empty() || s.inst_pass.trim().is_empty() || s.inst_host.trim().is_empty() {
+                s.inst_status = "Username, password, and hostname cannot be empty."
+                return
+            }
+            s.inst_confirm_open = true
+        }
+        .ConfirmInstall => {
+            s.inst_confirm_open = false
+            s.inst_busy = true
+            s.inst_done = false
+            s.inst_status = "Installing StratumOS to disk (this may take a few minutes)..."
+            let _ = cmd_tx.try_send(WorkerCmd.RunInstall {
+                mode: s.inst_mode.clone(),
+                target_disk: s.inst_disk.trim().clone(),
+                root_part: s.inst_root_part.trim().clone(),
+                efi_part: s.inst_efi_part.trim().clone(),
+                username: s.inst_user.trim().clone(),
+                password: s.inst_pass.clone(),
+                hostname: s.inst_host.trim().clone(),
+                timezone: s.inst_tz.trim().clone(),
+            })
+        }
+        .CancelInstall => {
+            s.inst_confirm_open = false
+        }
+        // First-Boot OOBE
+        .OpenOobe => {
+            s.oobe_open = true
+            s.oobe_step = 0
+            s.start_menu_open = false
+            s.quick_settings_open = false
+        }
+        .OobeNext => {
+            if s.oobe_step < 2 { s.oobe_step += 1 }
+        }
+        .OobeBack => {
+            if s.oobe_step > 0 { s.oobe_step -= 1 }
+        }
+        .FinishOobe => {
+            s.oobe_open = false
+            s.oobe_step = 0
+            save_config(s.config_path, s.config)
+            if !s.oobe_sentinel_path.is_empty() {
+                let _ = try { std.sys.Fs.remove(s.oobe_sentinel_path)? } catch { _ => () }
+            }
+            s.toast = "Welcome to StratumOS!"
         }
         .SwitchWorkspace(ws) => {
             s.wm.switch_workspace(ws)
@@ -994,7 +1213,9 @@ pub fn handle_msg(
         }
         .RunPaletteItem(act) => run_palette_action(mut s, move act, cmd_tx)
         .EscapeKey => {
-            if s.confirm_power is .Some(_) {
+            if s.inst_confirm_open {
+                s.inst_confirm_open = false
+            } else if s.confirm_power is .Some(_) {
                 s.confirm_power = .None
             } else if s.power_menu_open {
                 s.power_menu_open = false
@@ -1212,6 +1433,56 @@ pub fn run_worker(
             .RunCommand { cwd, cmd: line } => {
                 let (output, ok) = execute_shell_command(cwd.clone(), line.clone(), is_win)
                 let _ = ev_tx.try_send(WorkerEvent.CommandDone { cmd: line, output, ok, new_cwd: cwd })
+            }
+            .ScanDisks => {
+                if is_win {
+                    let _ = ev_tx.try_send(WorkerEvent.DisksScanned {
+                        disks: [],
+                        parts: [],
+                        note: "Disk installer runs inside StratumOS Live USB/ISO.",
+                    })
+                } else {
+                    let (d_raw, d_ok) = run_quick("lsblk", ["-dn", "-P", "-o", "NAME,SIZE,MODEL,TYPE"], 5_000_000_000u64)
+                    let (p_raw, p_ok) = run_quick("lsblk", ["-nr", "-P", "-o", "NAME,SIZE,FSTYPE,LABEL,TYPE"], 5_000_000_000u64)
+                    let disks = if d_ok { parse_lsblk_disks(d_raw) } else { [] }
+                    let parts = if p_ok { parse_lsblk_parts(p_raw) } else { [] }
+                    let note = if disks.len() == 0 { "No target disks found." } else { "Found ${disks.len()} disk(s), ${parts.len()} partition(s)." }
+                    let _ = ev_tx.try_send(WorkerEvent.DisksScanned { disks, parts, note })
+                }
+            }
+            .RunInstall { mode, target_disk, root_part, efi_part, username, password, hostname, timezone } => {
+                if is_win {
+                    let _ = ev_tx.try_send(WorkerEvent.InstallFinished {
+                        ok: false,
+                        summary: "Run StratumOS from Live USB/ISO to install to disk.",
+                    })
+                } else {
+                    let args: Vec<str> = [
+                        "-n", "stratum-install",
+                        "--mode", mode.clone(),
+                        "--username", username,
+                        "--password", password,
+                        "--hostname", hostname,
+                        "--timezone", timezone,
+                        "--yes",
+                    ]
+                    if mode == "erase" {
+                        args.push("--disk")
+                        args.push(target_disk)
+                    } else {
+                        args.push("--root-part")
+                        args.push(root_part)
+                        args.push("--efi-part")
+                        args.push(efi_part)
+                    }
+                    let (out, ok) = run_quick("sudo", args, 600_000_000_000u64)
+                    let summary = if ok {
+                        "Installation complete! Reboot to launch from disk."
+                    } else {
+                        "Install failed: ${out.trim()}"
+                    }
+                    let _ = ev_tx.try_send(WorkerEvent.InstallFinished { ok, summary })
+                }
             }
         }
     }

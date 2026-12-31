@@ -70,19 +70,19 @@ On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console
 - `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
 - `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
 
-## Bootable Live ISO (StratumOS 0.2.0 — Milestone A)
+## Bootable Live ISO & Disk Installer (StratumOS 0.3.0 — Milestone B)
 
-StratumOS ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)) and GitHub Actions workflow ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) delivering Windows 11 ergonomics on top of the Linux kernel:
+StratumOS ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)), a real disk installer ([`iso/rootfs-overlay/usr/local/bin/stratum-install`](./iso/rootfs-overlay/usr/local/bin/stratum-install)), and GitHub Actions CI ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) delivering Windows 11 ergonomics on top of the Linux kernel:
 
 - **`labwc` + `XWayland` + PipeWire + Wine/DXVK** preinstalled (`< 1.9 GiB` zstd-19 squashfs).
-- Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps), **Stratum Settings**, and click-to-run `.exe`/`.msi` inside **Files**.
-- Verified with `ldd` inside chroot and booted in **QEMU + OVMF (UEFI)** asserting `STRATUMOS_READY ... labwc=ok wine=ok audio=ok net=ok`.
+- Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps), **Stratum Settings**, **Install OS** (Erase Disk + Dual-Boot with Windows via `os-prober`), **First-Boot OOBE**, and click-to-run `.exe`/`.msi` inside **Files**.
+- Verified end-to-end in **QEMU + OVMF (UEFI)**: Live ISO (`STRATUMOS_READY`) **and** installed onto an 8 GiB virtual disk then booted with **no ISO attached** (`STRATUMOS_INSTALLED_READY`).
 
 See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), Secure Boot notes, default credentials (`stratum` / `stratum`), and QEMU commands.
 
-## Milestone 2 Roadmap (Next)
+## Milestone C Roadmap (Next)
 
-- **Disk installer (`calamares` / custom Blood installer):** install StratumOS permanently to NVMe/SSD alongside or replacing another OS.
+- **Hardware ecosystem:** Bluetooth UI, multi-monitor/scaling controls, USB automount (`udisks2`), PAM password lock screen, and `.exe` desktop shortcuts/icons + bundled DXVK tarball & 32-bit multiarch Wine.
 - **Native macOS telemetry:** replace minimal `stratum_hal_posix.c` macOS stubs for `cpu_pct` and process RSS list.
 - **Ffi.links selector migration:** move `hal/package.blood` to Blood `0.0.29`'s selector syntax.
 

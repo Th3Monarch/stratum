@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BINARY="${REPO_ROOT}/dist/stratum"
 FONTS_DIR="${REPO_ROOT}/fonts"
-VERSION="0.2.0"
+VERSION="0.3.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -132,6 +132,17 @@ PKGS=(
   rfkill
   pciutils
   usbutils
+  parted
+  dosfstools
+  e2fsprogs
+  squashfs-tools
+  grub-common
+  grub2-common
+  grub-efi-amd64-bin
+  grub-pc-bin
+  os-prober
+  efibootmgr
+  rsync
 )
 if [[ "$INCLUDE_FIRMWARE" -eq 1 ]]; then
   PKGS+=(linux-firmware)
@@ -162,9 +173,9 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
 '
 
 cp -a "$OVERLAY"/. "$ROOTFS/"
-sed -i "s/0\.2\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+sed -i "s/0\.3\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
-chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run"
+chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
 chown -R 1000:1000 "$ROOTFS/home/stratum"
 chroot "$ROOTFS" systemctl enable stratum-boot-probe.service
@@ -183,6 +194,10 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   (command -v wine64 >/dev/null || command -v wine >/dev/null)
   command -v wpctl >/dev/null
   command -v nmcli >/dev/null
+  command -v stratum-install >/dev/null
+  command -v grub-install >/dev/null
+  command -v os-prober >/dev/null
+  command -v unsquashfs >/dev/null
   update-initramfs -u -k all
   apt-get clean
   rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*

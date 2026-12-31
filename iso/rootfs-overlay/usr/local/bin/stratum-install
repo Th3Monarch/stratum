@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="erase"
+DISK=""
+ROOT_PART=""
+EFI_PART=""
+SQUASHFS=""
+USERNAME="stratum"
+PASSWORD="stratum"
+HOSTNAME="stratum-pc"
+TIMEZONE="UTC"
+ASSUME_YES=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode) MODE="$2"; shift 2 ;;
+    --disk) DISK="$2"; shift 2 ;;
+    --root-part) ROOT_PART="$2"; shift 2 ;;
+    --efi-part) EFI_PART="$2"; shift 2 ;;
+    --squashfs) SQUASHFS="$2"; shift 2 ;;
+    --username) USERNAME="$2"; shift 2 ;;
+    --password) PASSWORD="$2"; shift 2 ;;
+    --hostname) HOSTNAME="$2"; shift 2 ;;
+    --timezone) TIMEZONE="$2"; shift 2 ;;
+    --yes) ASSUME_YES=1; shift ;;
+    *) echo "error: unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ "${EUID}" -ne 0 ]]; then
+  echo "error: stratum-install must run as root (use sudo)." >&2
+  exit 1
+fi
+
+if [[ "$ASSUME_YES" -ne 1 ]]; then
+  echo "error: pass --yes to confirm disk modification." >&2
+  exit 2
+fi
+
+if [[ -z "$SQUASHFS" ]]; then
+  for cand in \
+    /run/live/medium/live/filesystem.squashfs \
+    /lib/live/mount/medium/live/filesystem.squashfs \
+    /cdrom/live/filesystem.squashfs; do
+    if [[ -f "$cand" ]]; then SQUASHFS="$cand"; break; fi
+  done
+fi
+
+if [[ -z "$SQUASHFS" || ! -f "$SQUASHFS" ]]; then
+  echo "error: filesystem.squashfs not found (pass --squashfs)." >&2
+  exit 1
+fi
+
+part_path() {
+  local dev="$1"
+  local num="$2"
+  if [[ "$dev" =~ [0-9]$ ]]; then
+    echo "${dev}p${num}"
+  else
+    echo "${dev}${num}"
+  fi
+}
+
+MNT="$(mktemp -d /tmp/stratum-install-XXXXXX)"
+cleanup() {
+  set +e
+  for mp in dev/pts dev proc sys run boot/efi; do
+    if mountpoint -q "$MNT/$mp"; then
+      umount -lf "$MNT/$mp" >/dev/null 2>&1 || true
+    fi
+  done
+  if mountpoint -q "$MNT"; then
+    umount -lf "$MNT" >/dev/null 2>&1 || true
+  fi
+  rmdir "$MNT" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+if [[ "$MODE" == "erase" ]]; then
+  if [[ -z "$DISK" || ! -b "$DISK" ]]; then
+    echo "error: target block device not found: $DISK" >&2
+    exit 1
+  fi
+  echo "==> [1/6] Partitioning $DISK (GPT: BIOS boot + 512 MiB EFI + ext4 root)..."
+  wipefs -a "$DISK" >/dev/null 2>&1 || true
+  parted -s "$DISK" mklabel gpt
+  parted -s "$DISK" mkpart biosboot 1MiB 3MiB
+  parted -s "$DISK" set 1 bios_grub on
+  parted -s "$DISK" mkpart STRATUM-EFI fat32 3MiB 515MiB
+  parted -s "$DISK" set 2 esp on
+  parted -s "$DISK" mkpart STRATUM-ROOT ext4 515MiB 100%
+  partprobe "$DISK" >/dev/null 2>&1 || true
+  udevadm settle >/dev/null 2>&1 || sleep 2
+
+  EFI_PART="$(part_path "$DISK" 2)"
+  ROOT_PART="$(part_path "$DISK" 3)"
+  for _ in $(seq 1 15); do
+    if [[ -b "$EFI_PART" && -b "$ROOT_PART" ]]; then break; fi
+    partprobe "$DISK" >/dev/null 2>&1 || true
+    sleep 1
+  done
+  if [[ ! -b "$EFI_PART" || ! -b "$ROOT_PART" ]]; then
+    echo "error: expected partitions $EFI_PART and $ROOT_PART did not appear." >&2
+    exit 1
+  fi
+
+  echo "==> [2/6] Formatting EFI ($EFI_PART) and root ($ROOT_PART)..."
+  mkfs.vfat -F32 -n STRATUMEFI "$EFI_PART"
+  mkfs.ext4 -F -L STRATUMROOT "$ROOT_PART"
+elif [[ "$MODE" == "dualboot" ]]; then
+  if [[ -z "$ROOT_PART" || ! -b "$ROOT_PART" ]]; then
+    echo "error: root partition not found: $ROOT_PART" >&2
+    exit 1
+  fi
+  if [[ -z "$EFI_PART" || ! -b "$EFI_PART" ]]; then
+    echo "error: EFI partition not found: $EFI_PART" >&2
+    exit 1
+  fi
+  echo "==> [1/6] Dual-boot mode: formatting ONLY root partition $ROOT_PART..."
+  echo "==> [2/6] Preserving existing EFI partition $EFI_PART untouched."
+  mkfs.ext4 -F -L STRATUMROOT "$ROOT_PART"
+else
+  echo "error: invalid --mode '$MODE' (expected erase or dualboot)" >&2
+  exit 2
+fi
+
+echo "==> [3/6] Mounting target and extracting $SQUASHFS..."
+mount "$ROOT_PART" "$MNT"
+mkdir -p "$MNT/boot/efi"
+mount "$EFI_PART" "$MNT/boot/efi"
+unsquashfs -f -d "$MNT" "$SQUASHFS"
+
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART")"
+EFI_UUID="$(blkid -s UUID -o value "$EFI_PART")"
+if [[ -z "$ROOT_UUID" || -z "$EFI_UUID" ]]; then
+  echo "error: failed to read partition UUIDs via blkid." >&2
+  exit 1
+fi
+
+echo "==> [4/6] Configuring fstab, hostname, timezone, user & first-boot OOBE..."
+cat > "$MNT/etc/fstab" <<EOF
+UUID=${ROOT_UUID} / ext4 errors=remount-ro 0 1
+UUID=${EFI_UUID} /boot/efi vfat umask=0077 0 1
+EOF
+
+echo "$HOSTNAME" > "$MNT/etc/hostname"
+cat > "$MNT/etc/hosts" <<EOF
+127.0.0.1 localhost
+127.0.1.1 ${HOSTNAME}
+EOF
+
+if [[ -f "$MNT/usr/share/zoneinfo/${TIMEZONE}" ]]; then
+  ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "$MNT/etc/localtime"
+  echo "$TIMEZONE" > "$MNT/etc/timezone"
+fi
+
+mkdir -p "$MNT/var/lib/stratum"
+touch "$MNT/var/lib/stratum/installed"
+
+chroot "$MNT" /bin/bash -euo pipefail -c "
+  if [[ '${USERNAME}' != 'stratum' ]]; then
+    if ! id -u '${USERNAME}' >/dev/null 2>&1; then
+      useradd -m -s /bin/bash -G sudo,video,render,input,audio,netdev,plugdev '${USERNAME}'
+    fi
+    cp -a /home/stratum/.config /home/stratum/.local /home/stratum/.bash_profile '/home/${USERNAME}/' 2>/dev/null || true
+    echo '${USERNAME} ALL=(ALL) NOPASSWD:ALL' > '/etc/sudoers.d/${USERNAME}'
+    chmod 0440 '/etc/sudoers.d/${USERNAME}'
+    sed -i 's/--autologin stratum/--autologin ${USERNAME}/g' /etc/systemd/system/getty@tty1.service.d/autologin.conf
+  fi
+  echo '${USERNAME}:${PASSWORD}' | chpasswd
+  mkdir -p '/home/${USERNAME}/.config/stratum'
+  touch '/home/${USERNAME}/.config/stratum/first-boot'
+  chown -R '${USERNAME}:${USERNAME}' '/home/${USERNAME}'
+"
+
+cat > "$MNT/etc/default/grub" <<'EOF'
+GRUB_DEFAULT=0
+GRUB_TIMEOUT_STYLE=menu
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR="StratumOS"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet console=ttyS0,115200 console=tty0"
+GRUB_CMDLINE_LINUX=""
+GRUB_DISABLE_OS_PROBER=false
+EOF
+
+echo "==> [5/6] Installing GRUB bootloader (UEFI + optional BIOS) & initramfs..."
+mount --bind /dev "$MNT/dev"
+mount --bind /dev/pts "$MNT/dev/pts"
+mount -t proc proc "$MNT/proc"
+mount -t sysfs sysfs "$MNT/sys"
+mount --bind /run "$MNT/run" || true
+
+chroot "$MNT" grub-install \
+  --target=x86_64-efi \
+  --efi-directory=/boot/efi \
+  --bootloader-id=StratumOS \
+  --removable \
+  --no-nvram
+
+if [[ -d /sys/firmware/efi ]]; then
+  chroot "$MNT" grub-install \
+    --target=x86_64-efi \
+    --efi-directory=/boot/efi \
+    --bootloader-id=StratumOS || echo "warning: NVRAM entry registration skipped"
+fi
+
+if [[ "$MODE" == "erase" && -n "$DISK" ]]; then
+  chroot "$MNT" grub-install --target=i386-pc --recheck "$DISK" || echo "warning: i386-pc BIOS grub-install skipped on $DISK"
+fi
+
+chroot "$MNT" update-initramfs -u -k all
+chroot "$MNT" grub-mkconfig -o /boot/grub/grub.cfg
+
+sync
+echo "==> [6/6] STRATUM_INSTALL_SUCCESS mode=${MODE} root=${ROOT_PART} efi=${EFI_PART}"

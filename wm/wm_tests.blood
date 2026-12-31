@@ -113,4 +113,8 @@ test "minimize, snap, Store/Settings kinds, and taskbar_align round-trip" {
     let encoded = std.json.encode<StratumConfig>(cfg)
     let decoded = try { std.json.decode<StratumConfig>(encoded)? } catch { _ => StratumConfig {} }
     assert decoded.taskbar_align == "left"
+
+    let inst_id = s.open_window(.Installer)
+    assert app_title(.Installer) == "Install OS"
+    assert s.window_by_id(inst_id) is .Some(_)
 }

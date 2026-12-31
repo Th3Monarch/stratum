@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.2.0'
+        default: '0.3.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -60,7 +60,7 @@ jobs:
             libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libdbus-1-dev pkg-config \
             debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin \
-            grub-common mtools dosfstools qemu-system-x86 ovmf
+            grub-common mtools dosfstools parted e2fsprogs qemu-system-x86 ovmf
 
       - name: Install Blood v0.0.29 (Linux)
         shell: bash
@@ -160,6 +160,98 @@ jobs:
             exit 1
           fi
 
+      - name: End-to-end disk install & installed-disk QEMU UEFI boot test
+        shell: bash
+        run: |
+          ISO="dist/StratumOS-${{ steps.meta.outputs.version }}-x86_64.iso"
+          DISK_IMG="/tmp/stratum-disk.img"
+          ISO_MNT="/tmp/iso-mnt"
+          LOG="dist/qemu-installed-boot.log"
+          LOOP=""
+
+          cleanup_install_test() {
+            set +e
+            if [[ -n "$LOOP" ]]; then sudo losetup -d "$LOOP" >/dev/null 2>&1 || true; fi
+            if mountpoint -q "$ISO_MNT"; then sudo umount "$ISO_MNT" >/dev/null 2>&1 || true; fi
+            rm -rf "$ISO_MNT" "$DISK_IMG"
+          }
+          trap cleanup_install_test EXIT
+
+          sudo mkdir -p "$ISO_MNT"
+          sudo mount -o loop,ro "$ISO" "$ISO_MNT"
+          truncate -s 8G "$DISK_IMG"
+          LOOP="$(sudo losetup -fP --show "$DISK_IMG")"
+          echo "Installing StratumOS onto virtual disk $LOOP..."
+          sudo bash iso/rootfs-overlay/usr/local/bin/stratum-install \
+            --mode erase \
+            --disk "$LOOP" \
+            --squashfs "$ISO_MNT/live/filesystem.squashfs" \
+            --username stratum \
+            --password stratum \
+            --hostname stratum-pc \
+            --timezone UTC \
+            --yes
+          sudo losetup -d "$LOOP"
+          LOOP=""
+          sudo umount "$ISO_MNT"
+
+          OVMF_CODE=""
+          OVMF_VARS=""
+          for c in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF.fd; do
+            if [[ -f "$c" ]]; then OVMF_CODE="$c"; break; fi
+          done
+          for v in /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/OVMF/OVMF_VARS.fd; do
+            if [[ -f "$v" ]]; then OVMF_VARS="$v"; break; fi
+          done
+          PFLASH_ARGS=()
+          if [[ -n "$OVMF_VARS" ]]; then
+            cp "$OVMF_VARS" /tmp/OVMF_VARS_INST.fd
+            PFLASH_ARGS=(-drive "if=pflash,format=raw,readonly=on,file=${OVMF_CODE}" -drive "if=pflash,format=raw,file=/tmp/OVMF_VARS_INST.fd")
+          else
+            PFLASH_ARGS=(-bios "$OVMF_CODE")
+          fi
+
+          rm -f "$LOG"
+          echo "Booting installed virtual disk with NO ISO attached..."
+          qemu-system-x86_64 \
+            "${PFLASH_ARGS[@]}" \
+            -m 2048 -smp 2 \
+            -drive "file=${DISK_IMG},format=raw,if=virtio" \
+            -boot c \
+            -display none \
+            -serial "file:${LOG}" \
+            -no-reboot &
+          QPID=$!
+
+          FOUND=0
+          for i in $(seq 1 80); do
+            if ! kill -0 "$QPID" 2>/dev/null; then
+              echo "QEMU exited early at tick $i"
+              break
+            fi
+            if [[ -f "$LOG" ]] && grep -q "STRATUMOS_INSTALLED_READY" "$LOG"; then
+              FOUND=1
+              echo "Installed-disk boot test PASSED at ~$((i * 3))s!"
+              break
+            fi
+            if [[ -f "$LOG" ]] && grep -q "STRATUMOS_FAILED" "$LOG"; then
+              echo "Installed-disk boot test reported STRATUMOS_FAILED!"
+              break
+            fi
+            sleep 3
+          done
+
+          kill "$QPID" 2>/dev/null || true
+          wait "$QPID" 2>/dev/null || true
+
+          echo "--- Installed-disk QEMU serial log (last 80 lines) ---"
+          tail -n 80 "$LOG" || true
+
+          if [[ "$FOUND" -ne 1 ]]; then
+            echo "error: installed StratumOS disk did not emit STRATUMOS_INSTALLED_READY within 240s" >&2
+            exit 1
+          fi
+
       - name: Upload ISO artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -168,6 +260,7 @@ jobs:
             dist/StratumOS-${{ steps.meta.outputs.version }}-x86_64.iso
             dist/SHA256SUMS.txt
             dist/qemu-boot.log
+            dist/qemu-installed-boot.log
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -189,8 +282,9 @@ jobs:
 
           ## Verification
           - Built automatically in GitHub Actions (\`ubuntu-24.04\`), size verified \`< 1.9 GiB\`.
-          - Verified with \`ldd\` inside chroot (zero missing libraries) + \`labwc\`, \`Xwayland\`, \`wine\`, \`wpctl\`, \`nmcli\`.
-          - Boot-tested in **QEMU + OVMF (UEFI)** reaching \`STRATUMOS_READY\` on serial console.
+          - Verified with \`ldd\` inside chroot (zero missing libraries) + \`labwc\`, \`Xwayland\`, \`wine\`, \`wpctl\`, \`nmcli\`, \`stratum-install\`, \`grub-install\`, \`os-prober\`.
+          - Boot-tested in **QEMU + OVMF (UEFI)** from Live ISO (\`STRATUMOS_READY\`).
+          - **End-to-end installed onto a blank 8 GiB virtual disk** via \`stratum-install\` and booted directly from disk with **NO ISO attached** (\`STRATUMOS_INSTALLED_READY\`).
 
           ## Quick Start
           - Disable **Secure Boot** in BIOS/UEFI if booting on real hardware.
