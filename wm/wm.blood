@@ -1,0 +1,297 @@
+/// Pure window manager engine for Stratum: workspaces 1..=5, hybrid Tiling + Floating,
+/// focus management, Master-Stack geometry, and persistent JSON config.
+namespace wm
+
+@derive(Eq, Copy)
+pub enum AppKind {
+    Terminal,
+    Files,
+    Editor,
+    Monitor,
+}
+
+pub fn app_title(kind: AppKind) -> str {
+    match kind {
+        .Terminal => "Terminal",
+        .Files => "Files",
+        .Editor => "Editor",
+        .Monitor => "Monitor",
+    }
+}
+
+@derive(Eq, Copy)
+pub enum LayoutMode {
+    Tiling,
+    Floating,
+}
+
+pub fn layout_name(mode: LayoutMode) -> str {
+    match mode {
+        .Tiling => "tiling",
+        .Floating => "floating",
+    }
+}
+
+pub fn parse_layout(s: str) -> LayoutMode {
+    if s.trim() == "floating" { .Floating } else { .Tiling }
+}
+
+@derive(Eq, Copy)
+pub struct WinRect {
+    pub x: f32 = 0.0,
+    pub y: f32 = 0.0,
+    pub w: f32 = 520.0,
+    pub h: f32 = 380.0,
+}
+
+pub struct Window {
+    pub id: u64 = 0,
+    pub kind: AppKind = .Terminal,
+    pub title: str = "",
+    pub workspace: u64 = 1,
+    pub maximized: bool = false,
+    pub float_rect: WinRect = WinRect {},
+}
+
+@derive(std.Json, Eq)
+pub struct StratumConfig {
+    pub layout: str = "tiling",
+    pub active_workspace: u64 = 1,
+    pub start_dir: str = "",
+    pub pinned_programs: Vec<str> = ["notepad", "calc", "explorer"],
+    pub term_history: Vec<str> = [],
+}
+
+pub struct WmState {
+    pub active_workspace: u64 = 1,
+    pub layout: LayoutMode = .Tiling,
+    pub windows: Vec<Window> = [],
+    pub focused_id: u64 = 0,
+    pub next_id: u64 = 1,
+}
+
+pub fn clamp_workspace(ws: u64) -> u64 {
+    if ws < 1 { 1 } else if ws > 5 { 5 } else { ws }
+}
+
+pub fn clamp_rect(r: WinRect, area_w: f32, area_h: f32) -> WinRect {
+    let min_w: f32 = 280.0
+    let min_h: f32 = 200.0
+    let max_w = if area_w > min_w { area_w } else { min_w }
+    let max_h = if area_h > min_h { area_h } else { min_h }
+    let w = if r.w < min_w { min_w } else if r.w > max_w { max_w } else { r.w }
+    let h = if r.h < min_h { min_h } else if r.h > max_h { max_h } else { r.h }
+    let max_x = if area_w > w { area_w - w } else { 0.0 }
+    let max_y = if area_h > h { area_h - h } else { 0.0 }
+    let x = if r.x < 0.0 { 0.0 } else if r.x > max_x { max_x } else { r.x }
+    let y = if r.y < 0.0 { 0.0 } else if r.y > max_y { max_y } else { r.y }
+    WinRect { x, y, w, h }
+}
+
+pub fn WmState.new_default() -> WmState {
+    let s = WmState {}
+    let _ = s.open_window(.Terminal)
+    let _ = s.open_window(.Files)
+    let _ = s.open_window(.Monitor)
+    s.focus_window(1)
+    s
+}
+
+pub fn WmState.open_window(mut s: WmState, kind: AppKind) -> u64 {
+    let id = s.next_id
+    s.next_id += 1
+    let off = ((s.workspace_count(s.active_workspace) % 5).to_f32()) * 32.0
+    let w = Window {
+        id,
+        kind,
+        title: app_title(kind),
+        workspace: s.active_workspace,
+        maximized: false,
+        float_rect: WinRect { x: 40.0 + off, y: 36.0 + off, w: 620.0, h: 420.0 },
+    }
+    s.windows.push(move w)
+    s.focused_id = id
+    id
+}
+
+pub fn WmState.close_window(mut s: WmState, id: u64) -> bool {
+    let prev = s.windows.len()
+    s.windows.retain({ w => w.id != id })
+    if s.windows.len() == prev { return false }
+    if s.focused_id == id {
+        let ws_wins = s.workspace_windows(s.active_workspace)
+        s.focused_id = if ws_wins.len() > 0 { ws_wins[ws_wins.len() - 1] } else { 0 }
+    }
+    true
+}
+
+pub fn WmState.bring_to_front(mut s: WmState, id: u64) {
+    let found: Option<Window> = .None
+    let rest: Vec<Window> = []
+    for w in s.windows {
+        if w.id == id {
+            found = .Some(w.clone())
+        } else {
+            rest.push(w.clone())
+        }
+    }
+    if found is .Some(top) {
+        rest.push(move top)
+        s.windows = move rest
+    }
+}
+
+pub fn WmState.focus_window(mut s: WmState, id: u64) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            s.active_workspace = s.windows[i].workspace
+            s.focused_id = id
+            s.bring_to_front(id)
+            return
+        }
+    }
+}
+
+pub fn WmState.focus_next(mut s: WmState) {
+    let ids = s.workspace_windows(s.active_workspace)
+    if ids.len() == 0 { return }
+    for i in 0..ids.len() {
+        if ids[i] == s.focused_id {
+            s.focused_id = ids[(i + 1) % ids.len()]
+            return
+        }
+    }
+    s.focused_id = ids[0]
+}
+
+pub fn WmState.switch_workspace(mut s: WmState, ws: u64) {
+    s.active_workspace = clamp_workspace(ws)
+    let ids = s.workspace_windows(s.active_workspace)
+    if !ids.any({ id => id == s.focused_id }) {
+        s.focused_id = if ids.len() > 0 { ids[0] } else { 0 }
+    }
+}
+
+pub fn WmState.move_focused_to_workspace(mut s: WmState, ws: u64) {
+    let target = clamp_workspace(ws)
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == s.focused_id {
+            s.windows[i].workspace = target
+            s.active_workspace = target
+            return
+        }
+    }
+}
+
+pub fn WmState.toggle_layout(mut s: WmState) -> LayoutMode {
+    s.layout = match s.layout {
+        .Tiling => .Floating,
+        .Floating => .Tiling,
+    }
+    s.layout
+}
+
+pub fn WmState.toggle_maximize(mut s: WmState, id: u64) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            s.windows[i].maximized = !s.windows[i].maximized
+            s.focused_id = id
+            return
+        }
+    }
+}
+
+pub fn WmState.set_float_rect(mut s: WmState, id: u64, rect: WinRect, area_w: f32, area_h: f32) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            s.windows[i].float_rect = clamp_rect(rect, area_w, area_h)
+            return
+        }
+    }
+}
+
+pub fn WmState.nudge_float(mut s: WmState, id: u64, dx: f32, dy: f32, area_w: f32, area_h: f32) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            let cur = s.windows[i].float_rect
+            s.windows[i].float_rect = clamp_rect(
+                WinRect { x: cur.x + dx, y: cur.y + dy, w: cur.w, h: cur.h },
+                area_w,
+                area_h,
+            )
+            return
+        }
+    }
+}
+
+pub fn WmState.resize_float(mut s: WmState, id: u64, dw: f32, dh: f32, area_w: f32, area_h: f32) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            let cur = s.windows[i].float_rect
+            s.windows[i].float_rect = clamp_rect(
+                WinRect { x: cur.x, y: cur.y, w: cur.w + dw, h: cur.h + dh },
+                area_w,
+                area_h,
+            )
+            return
+        }
+    }
+}
+
+pub fn WmState.workspace_windows(s: WmState, ws: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in s.windows {
+        if w.workspace == ws { out.push(w.id) }
+    }
+    out
+}
+
+pub fn WmState.workspace_count(s: WmState, ws: u64) -> u64 {
+    let count: u64 = 0
+    for w in s.windows {
+        if w.workspace == ws { count += 1 }
+    }
+    count
+}
+
+pub fn WmState.window_by_id(s: WmState, id: u64) -> Option<Window> {
+    for w in s.windows {
+        if w.id == id { return .Some(w.clone()) }
+    }
+    .None
+}
+
+pub fn WmState.has_maximized(s: WmState, ws: u64) -> Option<u64> {
+    for w in s.windows {
+        if w.workspace == ws && w.maximized { return .Some(w.id) }
+    }
+    .None
+}
+
+/// Computes Master-Stack tiling rectangles inside `(0, 0, area_w, area_h)` with outer/inner `gap`.
+pub fn tile_rects(ws_ids: Vec<u64>, area_w: f32, area_h: f32, gap: f32) -> Vec<(u64, WinRect)> {
+    let out: Vec<(u64, WinRect)> = []
+    let n = ws_ids.len()
+    if n == 0 { return out }
+    let inner_w = if area_w > gap * 2.0 { area_w - gap * 2.0 } else { area_w }
+    let inner_h = if area_h > gap * 2.0 { area_h - gap * 2.0 } else { area_h }
+
+    if n == 1 {
+        out.push((ws_ids[0], WinRect { x: gap, y: gap, w: inner_w, h: inner_h }))
+        return out
+    }
+
+    let master_w = (inner_w - gap) * 0.56
+    let stack_w = (inner_w - gap) - master_w
+    let stack_x = gap + master_w + gap
+    out.push((ws_ids[0], WinRect { x: gap, y: gap, w: master_w, h: inner_h }))
+
+    let stack_n = n - 1
+    let total_gaps = gap * (stack_n - 1).to_f32()
+    let each_h = (inner_h - total_gaps) / stack_n.to_f32()
+    for i in 0..stack_n {
+        let y = gap + i.to_f32() * (each_h + gap)
+        out.push((ws_ids[i + 1], WinRect { x: stack_x, y, w: stack_w, h: each_h }))
+    }
+    out
+}

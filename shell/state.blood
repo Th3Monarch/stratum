@@ -1,0 +1,792 @@
+/// Runtime state, background worker (real shell commands + live telemetry),
+/// real filesystem & editor actions, config persistence, and command palette for Stratum.
+namespace shell
+
+@derive(Eq, Copy)
+pub enum TermKind {
+    Prompt,
+    Out,
+    Err,
+    Info,
+}
+
+pub struct TermLine {
+    pub kind: TermKind = .Out,
+    pub text: str = "",
+}
+
+pub struct FileEntry {
+    pub name: str = "",
+    pub is_dir: bool = false,
+    pub size_bytes: u64 = 0,
+}
+
+pub enum WorkerCmd {
+    RunCommand { cwd: str, cmd: str },
+    RefreshSys,
+    Quit,
+}
+
+pub enum WorkerEvent {
+    CommandDone { cmd: str, output: str, ok: bool, new_cwd: str },
+    SysUpdated { snap: hal.SysSnapshot },
+}
+
+pub enum PaletteAction {
+    OpenApp(wm.AppKind),
+    EditConfig,
+    ToggleLayout,
+    ToggleFullscreen,
+    LockScreen,
+    OpenPowerMenu,
+    SwitchWs(u64),
+    LaunchProgram(str),
+    RefreshMonitor,
+}
+
+pub struct PaletteItem {
+    pub label: str,
+    pub detail: str,
+    pub action: PaletteAction,
+}
+
+pub enum Msg {
+    Noop,
+    PollWorker,
+    OpenApp(wm.AppKind),
+    CloseWindow(u64),
+    FocusWindow(u64),
+    FocusNext,
+    ToggleMaximize(u64),
+    SwitchWorkspace(u64),
+    MoveFocusedToWs(u64),
+    ToggleLayout,
+    NudgeFloat { id: u64, dx: f32, dy: f32 },
+    DragFloat { id: u64, dx: f32, dy: f32 },
+    ResizeFloat { id: u64, dw: f32, dh: f32 },
+    // Session / Power
+    ToggleFullscreen,
+    TogglePowerMenu,
+    ClosePowerMenu,
+    LockScreen,
+    UnlockScreen,
+    RequestPower(hal.PowerAction),
+    ConfirmPower,
+    CancelPower,
+    QuitShell,
+    // Terminal
+    SetTermInput { value: str },
+    SubmitTerm,
+    TermHistoryPrev,
+    TermHistoryNext,
+    ClearTerm,
+    // Files
+    SetFilesDir { value: str },
+    FilesGo,
+    FilesEnter(str),
+    FilesUp,
+    FilesHome,
+    FilesOpenConfig,
+    FilesRefresh,
+    SetFilesNewName { value: str },
+    FilesCreateFile,
+    // Editor
+    EditorSelectLine(u64),
+    EditorSetLineText { value: str },
+    EditorAddLine,
+    EditorDeleteLine,
+    EditorSave,
+    EditorOpenConfig,
+    // Monitor
+    RefreshMonitor,
+    // Palette
+    OpenPalette,
+    ClosePalette,
+    SetPaletteQuery { value: str },
+    PaletteMove(i64),
+    PaletteConfirm,
+    RunPaletteItem(PaletteAction),
+    // General
+    EscapeKey,
+    DismissToast,
+}
+
+pub struct AppState {
+    pub wm: wm.WmState = wm.WmState.new_default(),
+    pub config: wm.StratumConfig = wm.StratumConfig {},
+    pub config_path: str = "",
+    pub sys: hal.SysSnapshot = hal.SysSnapshot {},
+    pub toast: str = "",
+    pub fonts_loaded: bool = false,
+    pub poll_tick: u64 = 0,
+    // Terminal
+    pub term_cwd: str = "",
+    pub term_input: str = "",
+    pub term_lines: Vec<TermLine> = [],
+    pub term_busy: bool = false,
+    pub term_hist_idx: i64 = -1,
+    // Files
+    pub files_dir: str = "",
+    pub files_entries: Vec<FileEntry> = [],
+    pub files_new_name: str = "",
+    pub files_err: str = "",
+    // Editor
+    pub editor_path: str = "",
+    pub editor_lines: Vec<str> = [""],
+    pub editor_cur: u64 = 0,
+    pub editor_dirty: bool = false,
+    pub editor_status: str = "",
+    // Palette
+    pub palette_open: bool = false,
+    pub palette_query: str = "",
+    pub palette_idx: u64 = 0,
+    // Session / Power / Fullscreen
+    pub kiosk_mode: bool = false,
+    pub fullscreen: bool = false,
+    pub power_menu_open: bool = false,
+    pub confirm_power: Option<hal.PowerAction> = .None,
+    pub locked: bool = false,
+    pub quit_requested: bool = false,
+    pub fullscreen_toggle_requested: bool = false,
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    let u = std.sys.Env.var("USERPROFILE") ?? ""
+    if !u.is_empty() { return u }
+    let h = std.sys.Env.var("HOME") ?? ""
+    if !h.is_empty() { return h }
+    "."
+}
+
+pub fn config_file_path() -> str needs { std.sys.Env } {
+    let appdata = std.sys.Env.var("APPDATA") ?? ""
+    if !appdata.is_empty() {
+        return std.path.join(std.path.join(appdata, "Stratum"), "config.json")
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        return std.path.join(std.path.join(std.path.join(home, ".config"), "stratum"), "config.json")
+    }
+    "config.json"
+}
+
+pub fn load_config(path: str) -> wm.StratumConfig needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.read_text(path)? } catch { _ => return wm.StratumConfig {} }
+    try { std.json.decode<wm.StratumConfig>(raw)? } catch { _ => wm.StratumConfig {} }
+}
+
+pub fn save_config(path: str, cfg: wm.StratumConfig) needs { std.sys.Fs, std.sys.Stdio } {
+    if path.is_empty() { return }
+    let parent = try { std.path.parent(path)? } catch { _ => "" }
+    if !parent.is_empty() {
+        try {
+            std.sys.Fs.make_dir_all(parent)?
+        } catch {
+            _ => std.sys.Stdio.eprintln("stratum: failed to create config dir for ${path}")
+        }
+    }
+    let encoded = std.json.encode<wm.StratumConfig>(cfg)
+    try {
+        std.sys.write_text(path, encoded)?
+    } catch {
+        _ => std.sys.Stdio.eprintln("stratum: failed to save config ${path}")
+    }
+}
+
+pub fn list_directory(dir: str) -> Result<Vec<FileEntry>, str> needs { std.sys.Fs } {
+    let raw = try { std.sys.Fs.list(dir)? } catch { _ => return .Err("Cannot read directory: ${dir}") }
+    let dirs: Vec<FileEntry> = []
+    let files: Vec<FileEntry> = []
+    for e in raw {
+        let is_dir = e.kind is .Dir
+        let full = std.path.join(dir, e.name)
+        let sz = if is_dir {
+            0u64
+        } else {
+            try { std.sys.Fs.stat(full)?.len } catch { _ => 0u64 }
+        }
+        let item = FileEntry { name: e.name.clone(), is_dir, size_bytes: sz }
+        if is_dir { dirs.push(move item) } else { files.push(move item) }
+    }
+    let out: Vec<FileEntry> = []
+    for d in dirs { out.push(d.clone()) }
+    for f in files { out.push(f.clone()) }
+    .Ok(out)
+}
+
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1024 { return "${bytes} B" }
+    if bytes < 1_048_576 { return "${bytes / 1024} KB" }
+    "${bytes / 1_048_576} MB"
+}
+
+pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
+    let cfg_path = config_file_path()
+    let cfg = load_config(cfg_path)
+    let start_dir = if !cfg.start_dir.trim().is_empty() {
+        cfg.start_dir.trim().clone()
+    } else {
+        home_dir()
+    }
+    let wms = wm.WmState.new_default()
+    wms.layout = wm.parse_layout(cfg.layout)
+    wms.switch_workspace(cfg.active_workspace)
+
+    let snap = hal.read_snapshot()
+    let lines: Vec<TermLine> = [
+        TermLine { kind: .Info, text: "Stratum 0.1.0 — native GPU desktop shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
+    ]
+    let f_entries = match list_directory(start_dir) {
+        .Ok(es) => es,
+        .Err(_) => [],
+    }
+    let f_err = match list_directory(start_dir) {
+        .Ok(_) => "",
+        .Err(e) => e,
+    }
+    AppState {
+        wm: move wms,
+        config: move cfg,
+        config_path: cfg_path,
+        sys: move snap,
+        term_cwd: start_dir.clone(),
+        term_lines: move lines,
+        files_dir: start_dir,
+        files_entries: move f_entries,
+        files_err: f_err,
+        editor_lines: [""],
+    }
+}
+
+pub fn open_file_in_editor(mut s: AppState, path: str) needs { std.sys.Fs } {
+    let txt = try { std.sys.Fs.read_text(path)? } catch {
+        _ => {
+            s.toast = "Could not open ${path}"
+            return
+        }
+    }
+    let cleaned = txt.replace("\r\n", "\n")
+    let lines: Vec<str> = []
+    for l in cleaned.split("\n") {
+        lines.push(l.clone())
+    }
+    if lines.len() == 0 { lines.push("") }
+    s.editor_path = path.clone()
+    s.editor_lines = move lines
+    s.editor_cur = 0
+    s.editor_dirty = false
+    s.editor_status = "Opened"
+    ensure_app_window(mut s, .Editor)
+}
+
+pub fn ensure_app_window(mut s: AppState, kind: wm.AppKind) {
+    let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
+    for id in ws_ids {
+        if s.wm.window_by_id(id) is .Some(w) && w.kind == kind {
+            s.wm.focus_window(id)
+            return
+        }
+    }
+    let _ = s.wm.open_window(kind)
+}
+
+pub fn join_editor_lines(lines: Vec<str>) -> str {
+    let out = ""
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+pub fn save_editor_file(mut s: AppState) needs { std.sys.Fs, std.sys.Stdio } {
+    if s.editor_path.is_empty() {
+        s.toast = "No file open in Editor"
+        return
+    }
+    let body = join_editor_lines(s.editor_lines)
+    try {
+        std.sys.write_text(s.editor_path, body)?
+        s.editor_dirty = false
+        s.editor_status = "Saved"
+        s.toast = "Saved ${s.editor_path}"
+        if s.editor_path == s.config_path {
+            s.config = load_config(s.config_path)
+            s.wm.layout = wm.parse_layout(s.config.layout)
+        }
+    } catch {
+        _ => {
+            s.toast = "Failed to save ${s.editor_path}"
+            std.sys.Stdio.eprintln("stratum: failed to save ${s.editor_path}")
+        }
+    }
+}
+
+pub fn palette_items(s: AppState) -> Vec<PaletteItem> {
+    let q = s.palette_query.trim().lower()
+    let all: Vec<PaletteItem> = [
+        PaletteItem { label: "Open Terminal", detail: "Shell", action: .OpenApp(.Terminal) },
+        PaletteItem { label: "Open Files", detail: "Explorer", action: .OpenApp(.Files) },
+        PaletteItem { label: "Open Editor", detail: "Text", action: .OpenApp(.Editor) },
+        PaletteItem { label: "Open Monitor", detail: "CPU / RAM / Procs", action: .OpenApp(.Monitor) },
+        PaletteItem { label: "Edit config.json", detail: "Stratum config", action: .EditConfig },
+        PaletteItem { label: "Toggle Tiling / Floating", detail: "Alt+T", action: .ToggleLayout },
+        PaletteItem { label: "Toggle Fullscreen", detail: "F11", action: .ToggleFullscreen },
+        PaletteItem { label: "Lock Screen", detail: "Session", action: .LockScreen },
+        PaletteItem { label: "Power Menu", detail: "Reboot / Shutdown", action: .OpenPowerMenu },
+        PaletteItem { label: "Refresh System Monitor", detail: "Telemetry", action: .RefreshMonitor },
+        PaletteItem { label: "Workspace 1", detail: "Ctrl+1", action: .SwitchWs(1) },
+        PaletteItem { label: "Workspace 2", detail: "Ctrl+2", action: .SwitchWs(2) },
+        PaletteItem { label: "Workspace 3", detail: "Ctrl+3", action: .SwitchWs(3) },
+        PaletteItem { label: "Workspace 4", detail: "Ctrl+4", action: .SwitchWs(4) },
+        PaletteItem { label: "Workspace 5", detail: "Ctrl+5", action: .SwitchWs(5) },
+    ]
+    for pin in s.config.pinned_programs {
+        if !pin.trim().is_empty() {
+            all.push(PaletteItem { label: "Launch ${pin}", detail: "System app", action: .LaunchProgram(pin.clone()) })
+        }
+    }
+    let out: Vec<PaletteItem> = []
+    for item in all {
+        if q.is_empty() || item.label.lower().contains(q) || item.detail.lower().contains(q) {
+            out.push(item.clone())
+        }
+    }
+    if !s.palette_query.trim().is_empty() {
+        out.push(PaletteItem {
+            label: "Launch \"${s.palette_query.trim()}\"",
+            detail: "Run on PC",
+            action: .LaunchProgram(s.palette_query.trim().clone()),
+        })
+    }
+    out
+}
+
+fn push_term_lines(mut s: AppState, kind: TermKind, text: str) {
+    let cleaned = text.replace("\r\n", "\n")
+    for line in cleaned.split("\n") {
+        s.term_lines.push(TermLine { kind, text: line.clone() })
+    }
+    while s.term_lines.len() > 240 {
+        let _ = try { s.term_lines.remove(0)? } catch { _ => TermLine {} }
+    }
+}
+
+fn persist_layout_and_ws(mut s: AppState) needs { std.sys.Fs, std.sys.Stdio } {
+    s.config.layout = wm.layout_name(s.wm.layout)
+    s.config.active_workspace = s.wm.active_workspace
+    s.config.start_dir = s.term_cwd.clone()
+    save_config(s.config_path, s.config)
+}
+
+fn run_palette_action(
+    mut s: AppState,
+    move act: PaletteAction,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+) needs { std.sys.Fs, std.sys.Stdio, std.Log, hal.HalFfi } {
+    s.palette_open = false
+    s.palette_query = ""
+    s.palette_idx = 0
+    match move act {
+        .OpenApp(kind) => {
+            ensure_app_window(mut s, kind)
+            std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
+        }
+        .EditConfig => {
+            if !(try { std.sys.Fs.exists(s.config_path)? } catch { _ => false }) {
+                save_config(s.config_path, s.config)
+            }
+            open_file_in_editor(mut s, s.config_path.clone())
+        }
+        .ToggleLayout => {
+            let mode = s.wm.toggle_layout()
+            persist_layout_and_ws(mut s)
+            s.toast = "Layout: ${wm.layout_name(mode)}"
+            std.Log.info("layout toggled", [.Str("mode", wm.layout_name(mode))])
+        }
+        .ToggleFullscreen => {
+            s.fullscreen_toggle_requested = true
+            std.Log.info("fullscreen toggled", [])
+        }
+        .LockScreen => {
+            s.locked = true
+            s.power_menu_open = false
+            std.Log.info("session locked", [])
+        }
+        .OpenPowerMenu => {
+            s.power_menu_open = true
+        }
+        .SwitchWs(ws) => {
+            s.wm.switch_workspace(ws)
+            persist_layout_and_ws(mut s)
+            std.Log.info("workspace switched", [.Uint("ws", s.wm.active_workspace)])
+        }
+        .LaunchProgram(prog) => {
+            if hal.launch_program(prog) {
+                s.toast = "Launched ${prog}"
+            } else {
+                s.toast = "Failed to launch ${prog}"
+            }
+        }
+        .RefreshMonitor => {
+            s.sys = hal.read_snapshot()
+        }
+    }
+}
+
+pub fn handle_msg(
+    mut s: AppState,
+    move msg: Msg,
+    cmd_tx: std.sync.Sink<WorkerCmd>,
+    ev_ch: std.sync.Channel<WorkerEvent>,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Log, hal.HalFfi } {
+    match move msg {
+        .Noop => ()
+        .PollWorker => {
+            s.poll_tick += 1
+            if s.poll_tick % 12 == 0 {
+                s.sys = hal.read_snapshot()
+            }
+            let drained: u64 = 0
+            while drained < 16 {
+                let .Ok(ev) = ev_ch.try_recv() else { break }
+                drained += 1
+                match move ev {
+                    .CommandDone { cmd: _, output, ok, new_cwd } => {
+                        s.term_busy = false
+                        if !new_cwd.is_empty() { s.term_cwd = new_cwd }
+                        if !output.trim().is_empty() {
+                            push_term_lines(mut s, if ok { .Out } else { .Err }, output)
+                        }
+                    }
+                    .SysUpdated { snap } => {
+                        s.sys = move snap
+                    }
+                }
+            }
+        }
+        .OpenApp(kind) => {
+            ensure_app_window(mut s, kind)
+            std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
+        }
+        .CloseWindow(id) => {
+            let _ = s.wm.close_window(id)
+        }
+        .FocusWindow(id) => s.wm.focus_window(id)
+        .FocusNext => s.wm.focus_next()
+        .ToggleMaximize(id) => s.wm.toggle_maximize(id)
+        .SwitchWorkspace(ws) => {
+            s.wm.switch_workspace(ws)
+            persist_layout_and_ws(mut s)
+            std.Log.info("workspace switched", [.Uint("ws", s.wm.active_workspace)])
+        }
+        .MoveFocusedToWs(ws) => {
+            s.wm.move_focused_to_workspace(ws)
+            persist_layout_and_ws(mut s)
+        }
+        .ToggleLayout => {
+            let mode = s.wm.toggle_layout()
+            persist_layout_and_ws(mut s)
+            s.toast = "Layout: ${wm.layout_name(mode)}"
+            std.Log.info("layout toggled", [.Str("mode", wm.layout_name(mode))])
+        }
+        .NudgeFloat { id, dx, dy } => {
+            s.wm.nudge_float(id, dx, dy, 1340.0, 780.0)
+        }
+        .DragFloat { id, dx, dy } => {
+            s.wm.focus_window(id)
+            s.wm.nudge_float(id, dx, dy, 1340.0, 780.0)
+        }
+        .ResizeFloat { id, dw, dh } => {
+            s.wm.focus_window(id)
+            s.wm.resize_float(id, dw, dh, 1340.0, 780.0)
+        }
+        .ToggleFullscreen => {
+            s.power_menu_open = false
+            s.fullscreen_toggle_requested = true
+            std.Log.info("fullscreen toggled", [])
+        }
+        .TogglePowerMenu => {
+            s.power_menu_open = !s.power_menu_open
+            if s.power_menu_open { s.palette_open = false }
+        }
+        .ClosePowerMenu => {
+            s.power_menu_open = false
+        }
+        .LockScreen => {
+            s.locked = true
+            s.power_menu_open = false
+            s.palette_open = false
+            std.Log.info("session locked", [])
+        }
+        .UnlockScreen => {
+            s.locked = false
+            std.Log.info("session unlocked", [])
+        }
+        .RequestPower(act) => {
+            s.power_menu_open = false
+            s.confirm_power = .Some(act)
+        }
+        .ConfirmPower => {
+            let pending = std.mem.replace(mut s.confirm_power, .None)
+            if pending is .Some(act) {
+                std.Log.info("power action requested", [.Str("action", hal.power_label(act))])
+                if !hal.request_power(act) {
+                    s.toast = "Failed to request ${hal.power_label(act)}"
+                }
+            }
+        }
+        .CancelPower => {
+            s.confirm_power = .None
+        }
+        .QuitShell => {
+            s.power_menu_open = false
+            s.quit_requested = true
+            std.Log.info("shell quit requested", [])
+        }
+        // Terminal
+        .SetTermInput { value } => {
+            s.term_input = move value
+            s.term_hist_idx = -1
+        }
+        .SubmitTerm => {
+            let cmd = s.term_input.trim().clone()
+            s.term_input = ""
+            s.term_hist_idx = -1
+            if cmd.is_empty() { return }
+            s.term_lines.push(TermLine { kind: .Prompt, text: "${s.term_cwd}> ${cmd}" })
+            if cmd == "clear" || cmd == "cls" {
+                s.term_lines.clear()
+                return
+            }
+            if cmd == "help" {
+                push_term_lines(mut s, .Info, "Built-ins: cd <dir>, clear, help. Anything else runs in the OS shell.")
+                return
+            }
+            s.config.term_history.push(cmd.clone())
+            while s.config.term_history.len() > 50 {
+                let _ = try { s.config.term_history.remove(0)? } catch { _ => "" }
+            }
+            save_config(s.config_path, s.config)
+            if cmd.starts_with("cd ") {
+                let target = cmd[3..cmd.len()].trim().replace("\"", "")
+                let next = if target == ".." {
+                    try { std.path.parent(s.term_cwd)? } catch { _ => s.term_cwd.clone() }
+                } else if target.contains(":") || target.starts_with("/") {
+                    target
+                } else {
+                    std.path.join(s.term_cwd, target)
+                }
+                if (try { std.sys.Fs.exists(next)? } catch { _ => false }) {
+                    s.term_cwd = next
+                    persist_layout_and_ws(mut s)
+                } else {
+                    push_term_lines(mut s, .Err, "Directory not found: ${next}")
+                }
+                return
+            }
+            s.term_busy = true
+            let _ = cmd_tx.try_send(WorkerCmd.RunCommand { cwd: s.term_cwd.clone(), cmd })
+            std.Log.info("terminal command sent", [.Str("cwd", s.term_cwd)])
+        }
+        .TermHistoryPrev => {
+            let n = s.config.term_history.len().to_i64()
+            if n == 0 { return }
+            let next = if s.term_hist_idx < 0 { n - 1 } else if s.term_hist_idx > 0 { s.term_hist_idx - 1 } else { 0 }
+            s.term_hist_idx = next
+            s.term_input = s.config.term_history[next.to_u64()].clone()
+        }
+        .TermHistoryNext => {
+            let n = s.config.term_history.len().to_i64()
+            if n == 0 || s.term_hist_idx < 0 { return }
+            let next = s.term_hist_idx + 1
+            if next >= n {
+                s.term_hist_idx = -1
+                s.term_input = ""
+            } else {
+                s.term_hist_idx = next
+                s.term_input = s.config.term_history[next.to_u64()].clone()
+            }
+        }
+        .ClearTerm => s.term_lines.clear()
+        // Files
+        .SetFilesDir { value } => s.files_dir = move value
+        .FilesGo => refresh_files(mut s, s.files_dir.clone())
+        .FilesEnter(name) => {
+            let full = std.path.join(s.files_dir, name)
+            let is_dir = try { std.sys.Fs.stat(full)?.kind is .Dir } catch { _ => false }
+            if is_dir {
+                refresh_files(mut s, full)
+            } else {
+                open_file_in_editor(mut s, full)
+            }
+        }
+        .FilesUp => {
+            let parent = try { std.path.parent(s.files_dir)? } catch { _ => "" }
+            if !parent.is_empty() { refresh_files(mut s, parent) }
+        }
+        .FilesHome => refresh_files(mut s, home_dir())
+        .FilesOpenConfig => {
+            if !(try { std.sys.Fs.exists(s.config_path)? } catch { _ => false }) {
+                save_config(s.config_path, s.config)
+            }
+            open_file_in_editor(mut s, s.config_path.clone())
+        }
+        .FilesRefresh => refresh_files(mut s, s.files_dir.clone())
+        .SetFilesNewName { value } => s.files_new_name = move value
+        .FilesCreateFile => {
+            let name = s.files_new_name.trim().clone()
+            if name.is_empty() { return }
+            let full = std.path.join(s.files_dir, name)
+            try {
+                std.sys.write_text(full, "")?
+                s.files_new_name = ""
+                refresh_files(mut s, s.files_dir.clone())
+                open_file_in_editor(mut s, full)
+            } catch {
+                _ => s.files_err = "Failed to create ${name}"
+            }
+        }
+        // Editor
+        .EditorSelectLine(idx) => {
+            if idx < s.editor_lines.len() { s.editor_cur = idx }
+        }
+        .EditorSetLineText { value } => {
+            if s.editor_cur < s.editor_lines.len() {
+                s.editor_lines[s.editor_cur] = move value
+                s.editor_dirty = true
+                s.editor_status = "Modified"
+            }
+        }
+        .EditorAddLine => {
+            let at = if s.editor_cur + 1 <= s.editor_lines.len() { s.editor_cur + 1 } else { s.editor_lines.len() }
+            let next: Vec<str> = []
+            for i in 0..s.editor_lines.len() {
+                next.push(s.editor_lines[i].clone())
+                if i == s.editor_cur { next.push("") }
+            }
+            s.editor_lines = move next
+            s.editor_cur = at
+            s.editor_dirty = true
+            s.editor_status = "Modified"
+        }
+        .EditorDeleteLine => {
+            if s.editor_lines.len() <= 1 {
+                s.editor_lines[0] = ""
+            } else {
+                let _ = try { s.editor_lines.remove(s.editor_cur)? } catch { _ => "" }
+                if s.editor_cur >= s.editor_lines.len() {
+                    s.editor_cur = s.editor_lines.len() - 1
+                }
+            }
+            s.editor_dirty = true
+            s.editor_status = "Modified"
+        }
+        .EditorSave => save_editor_file(mut s)
+        .EditorOpenConfig => {
+            if !(try { std.sys.Fs.exists(s.config_path)? } catch { _ => false }) {
+                save_config(s.config_path, s.config)
+            }
+            open_file_in_editor(mut s, s.config_path.clone())
+        }
+        // Monitor
+        .RefreshMonitor => {
+            s.sys = hal.read_snapshot()
+        }
+        // Palette
+        .OpenPalette => {
+            s.palette_open = !s.palette_open
+            s.palette_query = ""
+            s.palette_idx = 0
+        }
+        .ClosePalette => {
+            s.palette_open = false
+            s.palette_query = ""
+            s.palette_idx = 0
+        }
+        .SetPaletteQuery { value } => {
+            s.palette_query = move value
+            s.palette_idx = 0
+        }
+        .PaletteMove(delta) => {
+            let items = palette_items(s)
+            if items.len() == 0 { return }
+            let n = items.len().to_i64()
+            let cur = s.palette_idx.to_i64()
+            let next = (cur + delta + n) % n
+            s.palette_idx = next.to_u64()
+        }
+        .PaletteConfirm => {
+            let items = palette_items(s)
+            if items.len() == 0 { return }
+            let idx = if s.palette_idx < items.len() { s.palette_idx } else { 0 }
+            run_palette_action(mut s, items[idx].action.clone(), cmd_tx)
+        }
+        .RunPaletteItem(act) => run_palette_action(mut s, move act, cmd_tx)
+        .EscapeKey => {
+            if s.confirm_power is .Some(_) {
+                s.confirm_power = .None
+            } else if s.power_menu_open {
+                s.power_menu_open = false
+            } else if s.palette_open {
+                s.palette_open = false
+                s.palette_query = ""
+            } else if !s.toast.is_empty() {
+                s.toast = ""
+            }
+        }
+        .DismissToast => s.toast = ""
+    }
+}
+
+pub fn refresh_files(mut s: AppState, dir: str) needs { std.sys.Fs } {
+    match list_directory(dir) {
+        .Ok(entries) => {
+            s.files_dir = dir.clone()
+            s.files_entries = move entries
+            s.files_err = ""
+        }
+        .Err(err) => {
+            s.files_err = err
+        }
+    }
+}
+
+fn execute_shell_command(cwd: str, cmd: str, is_win: bool) -> (str, bool) needs { std.sys.Process } {
+    let program = if is_win { "cmd.exe" } else { "/bin/sh" }
+    let args: Vec<str> = if is_win { ["/C", cmd.clone()] } else { ["-c", cmd.clone()] }
+    let out = try {
+        std.sys.Process.run_status(std.sys.Command {
+            program,
+            args,
+            cwd: cwd.clone(),
+            stdout: .Capture,
+            stderr: .MergeStdout,
+            timeout_ns: 15_000_000_000u64,
+        })?
+    } catch {
+        _ => return ("Error executing command", false)
+    }
+    let ok = out.status is .Code { code: 0u8 }
+    let txt = if out.timed_out { "Command timed out (15s)" } else { out.stdout }
+    (txt, ok)
+}
+
+pub fn run_worker(
+    cmd_ch: std.sync.Channel<WorkerCmd>,
+    ev_tx: std.sync.Sink<WorkerEvent>,
+    is_win: bool,
+) needs { std.sys.Process } {
+    loop {
+        let cmd = try { cmd_ch.recv()? } catch { _ => break }
+        match move cmd {
+            .Quit => break
+            .RefreshSys => ()
+            .RunCommand { cwd, cmd: line } => {
+                let (output, ok) = execute_shell_command(cwd.clone(), line.clone(), is_win)
+                let _ = ev_tx.try_send(WorkerEvent.CommandDone { cmd: line, output, ok, new_cwd: cwd })
+            }
+        }
+    }
+}

@@ -1,0 +1,50 @@
+/// Matte graphite design system for Stratum. Strictly 2 font families: Geist + JetBrains Mono.
+namespace shell
+
+pub const FACE_GEIST_REGULAR: u8 = 17
+pub const FACE_GEIST_MEDIUM: u8 = 18
+pub const FACE_GEIST_SEMIBOLD: u8 = 19
+pub const FACE_GEIST_BOLD: u8 = 20
+pub const FACE_MONO_REG: u8 = 23
+pub const FACE_MONO_SEMI: u8 = 24
+
+pub fn ui_font(custom: bool, pt: f32, face: u8, fallback: u8) -> ui.Font {
+    ui.Font.sized(pt, if custom { face } else { fallback })
+}
+
+pub fn mono_font(custom: bool, pt: f32, bold: bool) -> ui.Font {
+    let custom_face = if bold { FACE_MONO_SEMI } else { FACE_MONO_REG }
+    ui.Font.sized(pt, if custom { custom_face } else { ui.FACE_TABULAR_MONO })
+}
+
+pub fn load_stratum_fonts(mut win: ui.Window, dir: str) -> bool needs { ui.WindowHost } {
+    let r = win.font(FACE_GEIST_REGULAR, "${dir}/geist-regular.ttf", 0u8)
+    let m = win.font(FACE_GEIST_MEDIUM, "${dir}/geist-medium.ttf", 1u8)
+    let s = win.font(FACE_GEIST_SEMIBOLD, "${dir}/geist-half.ttf", 2u8)
+    let b = win.font(FACE_GEIST_BOLD, "${dir}/geist-bold.ttf", 3u8)
+    let _ = win.font(FACE_MONO_REG, "${dir}/jbmono-regular.ttf", 0u8)
+    let _ = win.font(FACE_MONO_SEMI, "${dir}/jbmono-semibold.ttf", 2u8)
+    r && m && s && b
+}
+
+// Matte graphite palette (zero neon/red clichés).
+pub fn c_canvas() -> ui.Color { ui.Color.from_rgb(0x0E0E10, 1.0) }
+pub fn c_bar() -> ui.Color { ui.Color.from_rgb(0x131316, 1.0) }
+pub fn c_win_bg() -> ui.Color { ui.Color.from_rgb(0x141417, 1.0) }
+pub fn c_win_hdr() -> ui.Color { ui.Color.from_rgb(0x18181C, 1.0) }
+pub fn c_win_hdr_focus() -> ui.Color { ui.Color.from_rgb(0x1C1C22, 1.0) }
+pub fn c_surface() -> ui.Color { ui.Color.from_rgb(0x1B1B20, 1.0) }
+pub fn c_hover() -> ui.Color { ui.Color.from_rgb(0x23232A, 1.0) }
+pub fn c_active() -> ui.Color { ui.Color.from_rgb(0x2A2A33, 1.0) }
+pub fn c_seam() -> ui.Color { ui.Color.from_rgb(0xFFFFFF, 0.10) }
+pub fn c_border() -> ui.Color { ui.Color.from_rgb(0xFFFFFF, 0.12) }
+pub fn c_border_focus() -> ui.Color { ui.Color.from_rgb(0x5E9EFF, 0.55) }
+pub fn c_accent() -> ui.Color { ui.Color.from_rgb(0x5E9EFF, 1.0) }
+pub fn c_accent_soft() -> ui.Color { ui.Color.from_rgb(0x5E9EFF, 0.16) }
+pub fn c_ok() -> ui.Color { ui.Color.from_rgb(0x4CC38A, 1.0) }
+pub fn c_warn() -> ui.Color { ui.Color.from_rgb(0xEAB308, 1.0) }
+pub fn c_err() -> ui.Color { ui.Color.from_rgb(0xEF4444, 1.0) }
+pub fn c_ink() -> ui.Color { ui.Color.from_rgb(0xEDEDED, 1.0) }
+pub fn c_ink_sub() -> ui.Color { ui.Color.from_rgb(0xA1A1AA, 1.0) }
+pub fn c_ink_muted() -> ui.Color { ui.Color.from_rgb(0x71717A, 1.0) }
+pub fn c_backdrop() -> ui.Color { ui.Color.from_rgb(0x070709, 0.72) }

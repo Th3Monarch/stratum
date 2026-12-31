@@ -1,0 +1,27 @@
+namespace hal
+
+test "format helpers produce clean human-readable output" {
+    assert format_uptime(300) == "5m"
+    assert format_uptime(3720) == "1h 2m"
+    assert format_uptime(90060) == "1d 1h 1m"
+    assert format_gb(1536) == "1.5 GB"
+    assert format_gb(16384) == "16.0 GB"
+}
+
+test "parse_procs handles tab-delimited output safely" {
+    let list = parse_procs("1234\t512\tstratum.exe\n56\t12\tsystem\nbadline\n")
+    assert list.len() == 2
+    assert list[0].pid == 1234 && list[0].mem_mb == 512 && list[0].name == "stratum.exe"
+    assert list[1].pid == 56 && list[1].name == "system"
+}
+
+test "read_snapshot returns live OS telemetry" {
+    provide { HalFfi } {
+        let snap = read_snapshot()
+        assert snap.mem_total_mb > 0
+        assert snap.mem_used_mb > 0
+        assert snap.uptime_secs > 0
+        assert snap.clock.len() == 8
+        assert snap.procs.len() > 0
+    }
+}

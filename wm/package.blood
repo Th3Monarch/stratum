@@ -1,0 +1,6 @@
+/// Pure window manager model, layout engine, and config schema for Stratum.
+Package {
+    name: "wm"
+    version: "0.1.0"
+    caps: []
+}

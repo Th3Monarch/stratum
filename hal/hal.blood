@@ -1,0 +1,119 @@
+/// Safe Blood wrapper over Stratum's cross-platform C telemetry and launcher HAL.
+namespace hal
+
+pub struct ProcEntry {
+    pub pid: i64 = 0,
+    pub mem_mb: i64 = 0,
+    pub name: str = "",
+}
+
+pub struct SysSnapshot {
+    pub cpu_pct: i32 = 0,
+    pub mem_used_mb: i64 = 0,
+    pub mem_total_mb: i64 = 0,
+    pub uptime_secs: i64 = 0,
+    pub clock: str = "00:00:00",
+    pub procs: Vec<ProcEntry> = [],
+}
+
+pub shareable extern service HalFfi {
+    fn cpu_pct() -> i32 = "stratum_hal_cpu_pct"
+    fn mem_used_mb() -> i64 = "stratum_hal_mem_used_mb"
+    fn mem_total_mb() -> i64 = "stratum_hal_mem_total_mb"
+    fn uptime_secs() -> i64 = "stratum_hal_uptime_secs"
+    fn time_hhmm(mut buf: [u8]) -> i32 = "stratum_hal_time_hhmm"
+    fn list_procs(mut buf: [u8]) -> i32 = "stratum_hal_list_procs"
+    fn launch(cmd: [u8]) -> i32 = "stratum_hal_launch"
+    fn power(action: i32) -> i32 = "stratum_hal_power"
+}
+
+@derive(Eq, Copy)
+pub enum PowerAction {
+    Reboot,
+    Shutdown,
+}
+
+pub fn power_label(act: PowerAction) -> str {
+    match act {
+        .Reboot => "Reboot",
+        .Shutdown => "Shutdown",
+    }
+}
+
+pub fn request_power(act: PowerAction) -> bool needs { HalFfi } {
+    let code = match act {
+        .Reboot => 1i32,
+        .Shutdown => 2i32,
+    }
+    HalFfi.power(code) != 0
+}
+
+fn parse_procs(raw: str) -> Vec<ProcEntry> {
+    let out: Vec<ProcEntry> = []
+    for line in raw.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.is_empty() { continue }
+        let parts = trimmed.split("\t")
+        if parts.len() < 3 { continue }
+        let pid = try { std.num.parse_i64(parts[0])? } catch { _ => 0 }
+        let mem_mb = try { std.num.parse_i64(parts[1])? } catch { _ => 0 }
+        out.push(ProcEntry { pid, mem_mb, name: parts[2].clone() })
+    }
+    out
+}
+
+pub fn read_snapshot() -> SysSnapshot needs { HalFfi } {
+    let tbuf: Vec<u8> = Vec.with_capacity(16)
+    for _ in 0..16 { tbuf.push(0u8) }
+    let tlen = HalFfi.time_hhmm(mut tbuf.slice_mut(0, 16))
+    let clock = if tlen > 0 {
+        std.text.from_utf8_lossy(tbuf.view_of()[0..tlen.to_u64()])
+    } else {
+        "00:00:00"
+    }
+
+    let pbuf: Vec<u8> = Vec.with_capacity(4096)
+    for _ in 0..4096 { pbuf.push(0u8) }
+    let plen = HalFfi.list_procs(mut pbuf.slice_mut(0, 4096))
+    let raw_procs = if plen > 0 {
+        std.text.from_utf8_lossy(pbuf.view_of()[0..plen.to_u64()])
+    } else {
+        ""
+    }
+
+    SysSnapshot {
+        cpu_pct: HalFfi.cpu_pct(),
+        mem_used_mb: HalFfi.mem_used_mb(),
+        mem_total_mb: HalFfi.mem_total_mb(),
+        uptime_secs: HalFfi.uptime_secs(),
+        clock,
+        procs: parse_procs(raw_procs),
+    }
+}
+
+pub fn launch_program(cmd: str) -> bool needs { HalFfi } {
+    let clean = cmd.trim()
+    if clean.is_empty() { return false }
+    HalFfi.launch(std.bytes.of_str(clean)) != 0
+}
+
+pub fn format_uptime(secs: i64) -> str {
+    let s = if secs < 0 { 0 } else { secs }
+    let days = s / 86400
+    let hours = (s % 86400) / 3600
+    let mins = (s % 3600) / 60
+    if days > 0 {
+        "${days}d ${hours}h ${mins}m"
+    } else if hours > 0 {
+        "${hours}h ${mins}m"
+    } else {
+        "${mins}m"
+    }
+}
+
+pub fn format_gb(mb: i64) -> str {
+    let clamped = if mb < 0 { 0 } else { mb }
+    let whole = clamped / 1024
+    let tenths = ((clamped % 1024) * 10) / 1024
+    "${whole}.${tenths} GB"
+}

@@ -1,0 +1,12 @@
+/// Stratum native GPU desktop OS shell.
+Package {
+    name: "shell"
+    version: "0.1.0"
+    entry: "shell.main"
+    caps: [.Fs, .Env, .Process, .Stdio, .Clock, .Scheduler]
+    deps: [
+        Dep { name: "hal", allow_ffi: true }
+        Dep { name: "wm" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

@@ -1,0 +1,90 @@
+/// Stratum entrypoint: opens the GPU window, loads Geist + JetBrains Mono fonts,
+/// spawns the background worker fiber, and runs the OS shell loop.
+namespace shell
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { _ => false }
+}
+
+fn resolve_fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
+    if path_exists("fonts/geist-regular.ttf") { return "fonts" }
+    let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
+    if !exe.is_empty() {
+        let dir = try { std.path.parent(exe)? } catch { _ => "" }
+        if !dir.is_empty() {
+            let cand = std.path.join(dir, "fonts")
+            if path_exists(std.path.join(cand, "geist-regular.ttf")) { return cand }
+        }
+    }
+    "fonts"
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Sim, hal.HalFfi } {
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(64)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(64)
+        let cmd_tx = cmd_ch.sink()
+        let ev_tx = ev_ch.sink()
+
+        let state = init_state()
+        let is_win = (std.sys.Env.var("OS") ?? "").contains("Windows")
+        let a1 = std.sys.Env.arg(1) ?? ""
+        let a2 = std.sys.Env.arg(2) ?? ""
+        let want_kiosk = a1 == "--kiosk" || a1 == "--fullscreen" || a2 == "--kiosk" || a2 == "--fullscreen" || (std.sys.Env.var("STRATUM_KIOSK") ?? "") == "1"
+        state.kiosk_mode = want_kiosk
+
+        let exit_code: u8 = 0u8
+        scope {
+            let worker = fork {
+                run_worker(cmd_ch, ev_tx, is_win)
+            }
+
+            provide { ui.WindowHost } {
+                let win = ui.Window.open(1360.0, 840.0, "Stratum", .Dark, .Standard)
+                if !win.is_open() {
+                    exit_code = 2u8
+                } else {
+                    state.fonts_loaded = load_stratum_fonts(mut win, resolve_fonts_dir())
+                    let scene = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+                    scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .PollWorker })
+                    if want_kiosk {
+                        scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .ToggleFullscreen })
+                    }
+
+                    win.run_with(
+                        mut scene,
+                        mut state,
+                        6,
+                        draw,
+                        |mut s, move msg, move cmds| {
+                            let is_poll = msg is .PollWorker
+                            handle_msg(mut s, move msg, cmd_tx, ev_ch)
+                            if s.fullscreen_toggle_requested {
+                                s.fullscreen_toggle_requested = false
+                                s.fullscreen = !s.fullscreen
+                                cmds.fullscreen()
+                            }
+                            if s.quit_requested {
+                                s.quit_requested = false
+                                cmds.quit()
+                            }
+                            if is_poll {
+                                cmds.after(std.time.millis(160), .PollWorker)
+                            }
+                            cmds
+                        },
+                    )
+                    win.close()
+                }
+            }
+
+            let _ = cmd_tx.try_send(WorkerCmd.Quit)
+            worker.join()
+            cmd_tx.release()
+            ev_tx.release()
+            cmd_ch.close_drain { move _ => () }
+            ev_ch.close_drain { move _ => () }
+        }
+        exit_code
+    }
+}

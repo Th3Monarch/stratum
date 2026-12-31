@@ -1,0 +1,109 @@
+namespace shell
+
+test "shell renders tiling, floating, and command palette headlessly" {
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let s = AppState {}
+    let sc = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+    let _ = sc.step_with(s.clone(), mut shell, text, draw)
+    assert sc.node_count() > 20
+
+    s.wm.layout = .Floating
+    let _ = sc.step_with(s.clone(), mut shell, text, draw)
+    assert sc.node_count() > 20
+
+    let before_pal = sc.node_count()
+    let sc_pal = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+    s.palette_open = true
+    let _ = sc_pal.step_with(s.clone(), mut shell, text, draw)
+    assert sc_pal.node_count() > before_pal
+    assert sc_pal.rect_of(ui.key("stratum_root").child("pal_layer").child("pal_modal")) is .Some(_)
+}
+
+test "shell emits structured logs via std.Log.Sim on workspace and layout actions" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState {}
+        std.sim.Log.clear()
+        handle_msg(mut s, .SwitchWorkspace(2), cmd_tx, ev_ch)
+        handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
+        handle_msg(mut s, .OpenApp(.Editor), cmd_tx, ev_ch)
+        assert s.wm.active_workspace == 2
+        assert s.wm.layout == .Floating
+        assert std.sim.Log.events().len() >= 3
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}
+
+test "editor opens and saves a real temp file" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let dir = std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? "."
+        let path = std.path.join(dir, "stratum-editor-test.txt")
+        std.sys.write_text(path, "line one\nline two")?
+
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState {}
+        open_file_in_editor(mut s, path.clone())
+        assert s.editor_lines.len() == 2
+        handle_msg(mut s, .EditorSelectLine(1), cmd_tx, ev_ch)
+        handle_msg(mut s, .EditorSetLineText { value: "edited line" }, cmd_tx, ev_ch)
+        handle_msg(mut s, .EditorSave, cmd_tx, ev_ch)
+        assert !s.editor_dirty
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+        let saved = std.sys.Fs.read_text(path)?
+        let _ = try { std.sys.Fs.remove(path)? } catch { _ => () }
+        assert saved == "line one\nedited line"
+    }
+}
+
+test "floating drag, resize, power confirmation, lock screen, and fullscreen flags work" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState {}
+        handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
+        handle_msg(mut s, .DragFloat { id: 1, dx: 40.0, dy: 25.0 }, cmd_tx, ev_ch)
+        handle_msg(mut s, .ResizeFloat { id: 1, dw: 50.0, dh: 30.0 }, cmd_tx, ev_ch)
+        if s.wm.window_by_id(1) is .Some(w) {
+            assert w.float_rect.x == 80.0 && w.float_rect.y == 61.0
+            assert w.float_rect.w == 670.0 && w.float_rect.h == 450.0
+        } else {
+            assert false
+        }
+
+        handle_msg(mut s, .TogglePowerMenu, cmd_tx, ev_ch)
+        assert s.power_menu_open
+        handle_msg(mut s, .RequestPower(.Reboot), cmd_tx, ev_ch)
+        assert !s.power_menu_open && s.confirm_power == .Some(.Reboot)
+        handle_msg(mut s, .CancelPower, cmd_tx, ev_ch)
+        assert s.confirm_power is .None
+
+        handle_msg(mut s, .LockScreen, cmd_tx, ev_ch)
+        assert s.locked
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let sc = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let _ = sc.step_with(s.clone(), mut shell, text, draw)
+        assert sc.rect_of(ui.key("stratum_root").child("lock_screen")) is .Some(_)
+        handle_msg(mut s, .UnlockScreen, cmd_tx, ev_ch)
+        assert !s.locked
+
+        handle_msg(mut s, .ToggleFullscreen, cmd_tx, ev_ch)
+        assert s.fullscreen_toggle_requested
+        handle_msg(mut s, .QuitShell, cmd_tx, ev_ch)
+        assert s.quit_requested
+
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}

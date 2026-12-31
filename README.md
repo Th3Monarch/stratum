@@ -1,0 +1,82 @@
+# Stratum
+
+A native GPU Desktop OS Shell built in **Blood `v0.0.29`** — zero Electron, zero WebView, zero JavaScript runtime. Designed with a solid matte graphite aesthetic (`Geist` + `JetBrains Mono`), a hybrid **Tiling + Floating** window manager, real OS telemetry, and five built-in desktop apps running in a single **~2.18 MB** native binary.
+
+| Hybrid Tiling Workspace (D3D12) | Floating + Power Menu | Command Palette (`Ctrl+K`) |
+| --- | --- | --- |
+| ![Stratum tiling workspace](./docs/preview-tiling.png) | ![Stratum floating windows and power menu](./docs/preview-floating.png) | ![Stratum command palette](./docs/preview-palette.png) |
+
+## Architecture
+
+Stratum is organized as a multi-package Blood `0.0.29` workspace so the pure window manager and OS layer stay decoupled from the GPU shell:
+
+```
+stratum/
+├── hal/      # Multi-platform OS HAL (Win32/PSAPI/ShellExecute on Windows; /proc & sysctl stubs on Linux/macOS)
+├── wm/       # Pure window manager engine (workspaces 1-5, Master-Stack tiling, floating rects, JSON config)
+├── shell/    # GPU desktop shell (status bar, 4 window apps, Ctrl+K palette, background command worker)
+├── fonts/    # Bundled Geist + JetBrains Mono TTFs (strictly 2 font families)
+└── docs/     # Live D3D12 screenshots
+```
+
+## Milestone 1 Features
+
+- **Hybrid Window Manager (`wm/`):**
+  - 5 workspaces (`Ctrl+1..5`) with occupied-state dots on the top bar.
+  - One-key toggle between **Master-Stack Tiling** and **Floating** (`Alt+T` or the top-bar pill).
+  - Focus highlights, click-to-front z-order, mouse drag (titlebar) and bottom-right resize handle in Floating mode, maximize/restore (`+`/`-`), and close (`x`).
+  - **Session & Power Menu:** `--kiosk` / `--fullscreen` launch flag (or `STRATUM_KIOSK=1`), `F11` fullscreen toggle, **Lock Screen** overlay, `Exit Stratum`, and 2-step confirmation modal for `Reboot` / `Shutdown` (ready for Linux BIOS/UEFI kiosk boot).
+- **Top Status Bar (`40px` + `0.5px` hairline):**
+  - Workspaces, quick app buttons, layout toggle, live `CPU %`, live `RAM`, local clock, and `Ctrl+K`.
+- **Core 5 Real Apps:**
+  - **Terminal:** executes real shell commands (`cmd.exe` / `/bin/sh`) asynchronously on a worker thread, with persistent `cwd`, `cd`/`clear`/`help`, and command history (`Up`/`Down`).
+  - **Files:** browses real directories (`std.sys.Fs.list` + `stat`), creates files, jumps to Home/Config, and opens files directly in Editor.
+  - **Editor:** opens, edits line-by-line, adds/deletes lines, and saves real files with `Ctrl+S` (including live-reloading `config.json`).
+  - **Monitor:** real CPU %, Memory usage bar, uptime, and top 24 OS processes sorted by working set (`PID`, `PROCESS`, `RAM`).
+  - **Command Palette (`Ctrl+K`):** open apps, switch workspaces, toggle Tiling/Floating, edit `config.json`, or launch pinned/arbitrary programs on the host PC.
+- **Editable JSON config:** persisted at `%APPDATA%\Stratum\config.json` (Windows) or `~/.config/stratum/config.json` (POSIX).
+- **Structured logging:** uses Blood `0.0.29`'s `std.Log` + `std.Log.Sim` for testable shell events.
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `F11` | Toggle Fullscreen (also `--kiosk` / `STRATUM_KIOSK=1` on startup) |
+| `Ctrl+K` | Open / close Command Palette |
+| `Ctrl+1..5` | Switch workspace |
+| `Alt+T` | Toggle Tiling / Floating layout |
+| `Ctrl+S` | Save current file in Editor |
+| `Esc` | Close palette / dismiss toast |
+| `Up` / `Down` | Cycle Terminal command history (or Palette selection) |
+
+## Build and test (Blood `v0.0.29`)
+
+```powershell
+blood pkg lock
+blood check
+blood test --engine native
+blood build --release shell -o dist\stratum.exe
+Copy-Item -Recurse -Force fonts dist\fonts
+.\dist\stratum.exe
+```
+
+On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console window behind `stratum.exe`.
+
+## Verified (Milestone 1)
+
+- **Environment:** Windows 11 Home (`10.0.26300`, x64), Blood `0.0.29` (`#1d5852f2`), Direct3D 12.
+- `blood pkg lock` -> `10 verified dependencies` (`ui: ffi`).
+- `blood check` -> `ok: check` across `hal`, `wm`, and `shell`.
+- `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
+- `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
+
+## Milestone 2 Roadmap (Next)
+
+- **Bootable Linux session (ISO / QEMU):** run `stratum` fullscreen on a minimal Linux kernel + `wgpu-Vulkan` / Wayland compositor.
+- **Cross-platform CI:** build & test matrix on Windows, macOS, and Linux, plus migrating `hal/package.blood` to Blood `0.0.29`'s `Ffi.links` selector syntax.
+- **Floating drag & resize** directly with mouse pointers and multi-line `ui.View.editor` integration.
+- **Publish to GitHub** (`Th3Monarch/stratum`).
+
+## License
+
+MIT — see [LICENSE](./LICENSE).

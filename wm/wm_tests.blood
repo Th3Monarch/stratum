@@ -1,0 +1,80 @@
+namespace wm
+
+test "master-stack tiling computes exact non-overlapping rects" {
+    let r1 = tile_rects([1u64], 1000.0, 600.0, 8.0)
+    assert r1.len() == 1
+    assert r1[0].1.x == 8.0 && r1[0].1.y == 8.0
+    assert r1[0].1.w == 984.0 && r1[0].1.h == 584.0
+
+    let r2 = tile_rects([1u64, 2u64], 1000.0, 600.0, 8.0)
+    assert r2.len() == 2
+    assert r2[0].1.x + r2[0].1.w + 8.0 == r2[1].1.x
+    assert r2[0].1.h == 584.0 && r2[1].1.h == 584.0
+
+    let r4 = tile_rects([1u64, 2u64, 3u64, 4u64], 1000.0, 600.0, 8.0)
+    assert r4.len() == 4
+    assert r4[1].1.y + r4[1].1.h < r4[2].1.y
+    assert r4[2].1.y + r4[2].1.h < r4[3].1.y
+}
+
+test "workspaces, focus fallback, layout toggle, and float clamping" {
+    let s = WmState.new_default()
+    assert s.active_workspace == 1
+    assert s.workspace_count(1) == 3
+    assert s.focused_id == 1
+
+    assert s.toggle_layout() == .Floating
+    assert s.toggle_layout() == .Tiling
+
+    s.nudge_float(1, -9999.0, -9999.0, 1280.0, 720.0)
+    let w1 = s.window_by_id(1)
+    assert w1 is .Some(_)
+    if w1 is .Some(win) {
+        assert win.float_rect.x == 0.0 && win.float_rect.y == 0.0
+    }
+
+    assert s.close_window(1)
+    assert s.workspace_count(1) == 2
+    assert s.focused_id != 1 && s.focused_id != 0
+
+    s.switch_workspace(3)
+    assert s.active_workspace == 3 && s.focused_id == 0
+    let eid = s.open_window(.Editor)
+    assert s.workspace_count(3) == 1 && s.focused_id == eid
+    s.switch_workspace(99)
+    assert s.active_workspace == 5
+}
+
+test "config JSON round-trip preserves layout, workspace, pins, and history" {
+    let cfg = StratumConfig {
+        layout: "floating",
+        active_workspace: 2,
+        start_dir: "C:\\Users\\demo",
+        pinned_programs: ["notepad", "calc"],
+        term_history: ["dir", "blood --version"],
+    }
+    let encoded = std.json.encode<StratumConfig>(cfg)
+    let decoded = try { std.json.decode<StratumConfig>(encoded)? } catch { _ => StratumConfig {} }
+    assert decoded.layout == "floating"
+    assert decoded.active_workspace == 2
+    assert decoded.pinned_programs.len() == 2
+    assert decoded.term_history.len() == 2
+}
+
+test "floating resize clamps min and max bounds and focus updates z-order" {
+    let s = WmState.new_default()
+    s.resize_float(1, -9999.0, -9999.0, 1280.0, 720.0)
+    if s.window_by_id(1) is .Some(w) {
+        assert w.float_rect.w == 280.0 && w.float_rect.h == 200.0
+    } else {
+        assert false
+    }
+    s.resize_float(1, 5000.0, 5000.0, 1280.0, 720.0)
+    if s.window_by_id(1) is .Some(w) {
+        assert w.float_rect.w <= 1280.0 && w.float_rect.h <= 720.0
+    } else {
+        assert false
+    }
+    s.focus_window(2)
+    assert s.windows[s.windows.len() - 1].id == 2
+}

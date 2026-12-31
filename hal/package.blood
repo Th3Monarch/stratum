@@ -1,0 +1,28 @@
+/// Cross-platform hardware & OS telemetry layer for Stratum.
+Package {
+    name: "hal"
+    version: "0.1.0"
+    caps: []
+    ffi: Ffi {
+        symbols: [
+            "stratum_hal_cpu_pct",
+            "stratum_hal_mem_used_mb",
+            "stratum_hal_mem_total_mb",
+            "stratum_hal_uptime_secs",
+            "stratum_hal_time_hhmm",
+            "stratum_hal_list_procs",
+            "stratum_hal_launch",
+            "stratum_hal_power",
+        ]
+        windows: Link {
+            c_sources: ["stratum_hal_win.c"]
+            libs: ["psapi", "shell32"]
+        }
+        linux: Link {
+            c_sources: ["stratum_hal_posix.c"]
+        }
+        macos: Link {
+            c_sources: ["stratum_hal_posix.c"]
+        }
+    }
+}

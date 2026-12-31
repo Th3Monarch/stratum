@@ -1,0 +1,879 @@
+/// GPU desktop renderer for Stratum: top status bar, hybrid Tiling/Floating windows,
+/// 4 real native apps (Terminal, Files, Editor, Monitor), and Ctrl+K Command Palette.
+namespace shell
+
+fn draw_top_bar(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let bar_st = v.style(ui.Style {
+        bg: .Some(c_bar()),
+        pad: ui.Insets.xy(12.0, 0.0),
+    })
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let brand_st = v.style(ui.Style {
+        color: .Some(c_ink()),
+        font: ui_font(f, 12.5, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD),
+    })
+    let ws_on = v.style(ui.Style {
+        bg: .Some(c_accent_soft()),
+        radius: 6.0,
+        border_w: 0.6,
+        border: .Some(c_border_focus()),
+    })
+    let ws_off = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        hover_bg: .Some(c_hover()),
+        radius: 6.0,
+    })
+    let ws_t_on = v.style(ui.Style {
+        color: .Some(c_accent()),
+        font: mono_font(f, 11.5, true),
+        text_trim: .Cap,
+    })
+    let ws_t_off = v.style(ui.Style {
+        color: .Some(c_ink_sub()),
+        font: mono_font(f, 11.5, false),
+        text_trim: .Cap,
+    })
+    let pill_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 6.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(9.0, 0.0),
+    })
+    let pill_on = v.style(ui.Style {
+        bg: .Some(c_accent_soft()),
+        hover_bg: .Some(c_active()),
+        radius: 6.0,
+        border_w: 0.5,
+        border: .Some(c_border_focus()),
+        pad: ui.Insets.xy(9.0, 0.0),
+    })
+    let pill_t = v.style(ui.Style {
+        color: .Some(c_ink_sub()),
+        font: ui_font(f, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
+        text_trim: .Cap,
+    })
+    let pill_t_on = v.style(ui.Style {
+        color: .Some(c_accent()),
+        font: mono_font(f, 11.0, true),
+        text_trim: .Cap,
+    })
+    let stat_t = v.style(ui.Style {
+        color: .Some(c_ink_sub()),
+        font: mono_font(f, 11.0, false),
+        text_trim: .Cap,
+    })
+    let clock_t = v.style(ui.Style {
+        color: .Some(c_ink()),
+        font: mono_font(f, 11.5, true),
+        text_trim: .Cap,
+    })
+    let dot_occ = v.style(ui.Style { bg: .Some(c_ink_muted()), corners: .Circle })
+
+    v.col("top_bar_wrap", ui.Box { w: .Fill, h: .Fixed(40.5) }) { mut v =>
+        v.row("top_bar", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 10.0, align: .Center, style: bar_st }) { mut v =>
+            v.text("brand", "STRATUM", brand_st)
+            v.rect("b_sep", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: seam_st })
+            v.row("ws_row", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                for ws in 1u64..=5u64 {
+                    let active = s.wm.active_workspace == ws
+                    let has_wins = s.wm.workspace_count(ws) > 0
+                    v.row("ws_${ws}", ui.Box { w: .Fixed(26.0), h: .Fixed(24.0), gap: 2.0, align: .Center, justify: .Center, style: if active { ws_on } else { ws_off } }) { mut v =>
+                        v.on_click(.SwitchWorkspace(ws))
+                        v.text("wst_${ws}", "${ws}", if active { ws_t_on } else { ws_t_off })
+                        if has_wins && !active {
+                            v.rect("wsd_${ws}", ui.Box { w: .Fixed(3.5), h: .Fixed(3.5), style: dot_occ })
+                        }
+                    }
+                }
+            }
+            v.space()
+            v.row("app_bar", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                v.row("ap_term", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_st }) { mut v =>
+                    v.on_click(.OpenApp(.Terminal))
+                    v.text("ap_term_t", "Terminal", pill_t)
+                }
+                v.row("ap_files", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_st }) { mut v =>
+                    v.on_click(.OpenApp(.Files))
+                    v.text("ap_files_t", "Files", pill_t)
+                }
+                v.row("ap_ed", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_st }) { mut v =>
+                    v.on_click(.OpenApp(.Editor))
+                    v.text("ap_ed_t", "Editor", pill_t)
+                }
+                v.row("ap_mon", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_st }) { mut v =>
+                    v.on_click(.OpenApp(.Monitor))
+                    v.text("ap_mon_t", "Monitor", pill_t)
+                }
+                v.row("btn_layout", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_on }) { mut v =>
+                    v.on_click(.ToggleLayout)
+                    let lbl = match s.wm.layout { .Tiling => "Tiling", .Floating => "Floating" }
+                    v.text("btn_layout_t", lbl, pill_t_on)
+                }
+            }
+            v.space()
+            v.row("sys_bar", ui.Box { w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                v.text("tb_cpu", "CPU ${s.sys.cpu_pct}%", stat_t)
+                v.text("tb_ram", "RAM ${hal.format_gb(s.sys.mem_used_mb)}", stat_t)
+                v.text("tb_clk", s.sys.clock, clock_t)
+                v.row("btn_pal", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_st }) { mut v =>
+                    v.on_click(.OpenPalette)
+                    v.text("btn_pal_t", "Ctrl+K", stat_t)
+                }
+                v.row("btn_pwr", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: if s.power_menu_open { pill_on } else { pill_st } }) { mut v =>
+                    v.on_click(.TogglePowerMenu)
+                    v.text("btn_pwr_t", "Power", if s.power_menu_open { pill_t_on } else { pill_t })
+                }
+            }
+        }
+        v.rect("top_seam", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+    }
+}
+
+fn draw_terminal_body(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let cwd_st = v.style(ui.Style {
+        bg: .Some(c_bar()),
+        pad: ui.Insets.xy(12.0, 6.0),
+    })
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let cwd_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, false) })
+    let clear_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 5.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(8.0, 2.0),
+    })
+    let clear_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 10.0, false), text_trim: .Cap })
+    let out_pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let t_prompt = v.style(ui.Style { color: .Some(c_ok()), font: mono_font(f, 12.0, true) })
+    let t_out = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.0, false) })
+    let t_err = v.style(ui.Style { color: .Some(c_err()), font: mono_font(f, 12.0, false) })
+    let t_info = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 11.5, false) })
+    let in_bar = v.style(ui.Style {
+        bg: .Some(c_bar()),
+        pad: ui.Insets.xy(12.0, 6.0),
+    })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        color: .Some(if s.term_input.is_empty() { c_ink_muted() } else { c_ink() }),
+        caret_ink: .Some(c_accent()),
+        font: mono_font(f, 12.5, false),
+        pad: ui.Insets.zero(),
+    })
+
+    v.col("term_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("term_cwd_r", ui.Box { w: .Fill, h: .Fixed(30.0), align: .Center, style: cwd_st }) { mut v =>
+            v.text("term_cwd_t", s.term_cwd, cwd_t)
+            v.space()
+            if s.term_busy {
+                v.text("term_busy_t", "Running...", t_info)
+            }
+            v.row("term_clr", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, style: clear_st }) { mut v =>
+                v.on_click(.ClearTerm)
+                v.text("term_clr_t", "Clear", clear_t)
+            }
+        }
+        v.rect("term_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.scroll("term_scr", ui.Box { w: .Fill, h: .Fill, style: out_pad }) { mut v =>
+            v.col("term_lines", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                for i in 0..s.term_lines.len() {
+                    let ln = s.term_lines[i]
+                    let st = match ln.kind {
+                        .Prompt => t_prompt,
+                        .Out => t_out,
+                        .Err => t_err,
+                        .Info => t_info,
+                    }
+                    v.text("tl_${i}", if ln.text.is_empty() { " " } else { ln.text }, st)
+                }
+            }
+        }
+        v.rect("term_s2", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.row("term_in_r", ui.Box { w: .Fill, h: .Fixed(38.0), gap: 8.0, align: .Center, style: in_bar }) { mut v =>
+            v.key(.Enter, ui.Mods {}, .SubmitTerm)
+            v.key(.Up, ui.Mods {}, .TermHistoryPrev)
+            v.key(.Down, ui.Mods {}, .TermHistoryNext)
+            v.text("term_ps", "$", t_prompt)
+            v.field("term_fld", "Enter command (e.g. dir, whoami, blood --version)", s.term_input, ui.FieldSpec { w: .Fill, h: .Fixed(26.0), style: fld_st }, { move val => Msg.SetTermInput { value: move val } })
+            v.row("term_run", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: clear_st }) { mut v =>
+                v.on_click(.SubmitTerm)
+                v.text("term_run_t", "Run", clear_t)
+            }
+        }
+    }
+}
+
+fn draw_files_body(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let top_st = v.style(ui.Style { bg: .Some(c_bar()), pad: ui.Insets.xy(10.0, 6.0) })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 5.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(8.0, 0.0),
+    })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let path_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.0, false) })
+    let row_st = v.style(ui.Style {
+        hover_bg: .Some(c_hover()),
+        radius: 6.0,
+        pad: ui.Insets.xy(10.0, 5.0),
+    })
+    let dir_tag = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 10.5, true) })
+    let file_tag = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
+    let name_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let err_t = v.style(ui.Style { color: .Some(c_err()), font: ui_font(f, 12.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        color: .Some(if s.files_new_name.is_empty() { c_ink_muted() } else { c_ink() }),
+        caret_ink: .Some(c_accent()),
+        font: mono_font(f, 11.5, false),
+        pad: ui.Insets.zero(),
+    })
+
+    v.col("files_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("files_nav", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 6.0, align: .Center, style: top_st }) { mut v =>
+            v.row("f_up", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.FilesUp)
+                v.text("f_up_t", "Up", btn_t)
+            }
+            v.row("f_home", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.FilesHome)
+                v.text("f_home_t", "Home", btn_t)
+            }
+            v.row("f_cfg", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.FilesOpenConfig)
+                v.text("f_cfg_t", "Config", btn_t)
+            }
+            v.row("f_ref", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.FilesRefresh)
+                v.text("f_ref_t", "Refresh", btn_t)
+            }
+            v.space()
+        }
+        v.row("files_path_r", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, style: top_st }) { mut v =>
+            v.text("files_path_t", s.files_dir, path_t)
+        }
+        v.rect("files_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.scroll("files_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.col("files_list", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                if !s.files_err.is_empty() {
+                    v.text("files_err_t", s.files_err, err_t)
+                }
+                let cap = if s.files_entries.len() > 80 { 80 } else { s.files_entries.len() }
+                for i in 0..cap {
+                    let e = s.files_entries[i]
+                    v.row("fe_${i}", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                        v.on_click(.FilesEnter(e.name.clone()))
+                        v.text("fet_${i}", if e.is_dir { "DIR " } else { "FILE" }, if e.is_dir { dir_tag } else { file_tag })
+                        v.text("fen_${i}", e.name, name_t)
+                        v.space()
+                        if !e.is_dir {
+                            v.text("fes_${i}", format_size(e.size_bytes), file_tag)
+                        }
+                    }
+                }
+            }
+        }
+        v.rect("files_s2", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.row("files_new_r", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 8.0, align: .Center, style: top_st }) { mut v =>
+            v.field("files_new_in", "New file name...", s.files_new_name, ui.FieldSpec { w: .Fill, h: .Fixed(24.0), style: fld_st }, { move val => Msg.SetFilesNewName { value: move val } })
+            v.row("files_new_btn", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.FilesCreateFile)
+                v.text("files_new_t", "Create", btn_t)
+            }
+        }
+    }
+}
+
+fn draw_editor_body(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let bar_st = v.style(ui.Style { bg: .Some(c_bar()), pad: ui.Insets.xy(10.0, 6.0) })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 5.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(8.0, 0.0),
+    })
+    let save_st = v.style(ui.Style {
+        bg: .Some(if s.editor_dirty { c_accent_soft() } else { c_surface() }),
+        hover_bg: .Some(c_active()),
+        radius: 5.0,
+        border_w: 0.5,
+        border: .Some(if s.editor_dirty { c_border_focus() } else { c_border() }),
+        pad: ui.Insets.xy(9.0, 0.0),
+    })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let path_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.0, false) })
+    let ln_num_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 11.5, false) })
+    let ln_txt_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.0, false) })
+    let row_on = v.style(ui.Style { bg: .Some(c_accent_soft()), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
+    let row_off = v.style(ui.Style { hover_bg: .Some(c_hover()), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        color: .Some(c_ink()),
+        caret_ink: .Some(c_accent()),
+        font: mono_font(f, 12.5, false),
+        pad: ui.Insets.zero(),
+    })
+
+    v.col("ed_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("ed_bar", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 6.0, align: .Center, style: bar_st }) { mut v =>
+            let title = if s.editor_path.is_empty() { "No file open" } else { s.editor_path }
+            v.text("ed_path", title, path_t)
+            v.space()
+            v.row("ed_cfg", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.EditorOpenConfig)
+                v.text("ed_cfg_t", "config.json", btn_t)
+            }
+            v.row("ed_add", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.EditorAddLine)
+                v.text("ed_add_t", "+ Line", btn_t)
+            }
+            v.row("ed_del", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.EditorDeleteLine)
+                v.text("ed_del_t", "- Line", btn_t)
+            }
+            v.row("ed_save", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: save_st }) { mut v =>
+                v.on_click(.EditorSave)
+                v.text("ed_save_t", "Save (Ctrl+S)", btn_t)
+            }
+        }
+        v.rect("ed_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.scroll("ed_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(8.0) }) { mut v =>
+            v.col("ed_lines", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                for i in 0..s.editor_lines.len() {
+                    let active = i == s.editor_cur
+                    v.row("edl_${i}", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: if active { row_on } else { row_off } }) { mut v =>
+                        v.on_click(.EditorSelectLine(i))
+                        v.text("edn_${i}", "${i + 1}", ln_num_t)
+                        v.text("edt_${i}", if s.editor_lines[i].is_empty() { " " } else { s.editor_lines[i] }, ln_txt_t)
+                    }
+                }
+            }
+        }
+        v.rect("ed_s2", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.row("ed_in_r", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 8.0, align: .Center, style: bar_st }) { mut v =>
+            v.text("ed_cur_lbl", "L${s.editor_cur + 1}", ln_num_t)
+            let cur_txt = if s.editor_cur < s.editor_lines.len() { s.editor_lines[s.editor_cur] } else { "" }
+            v.field("ed_fld", "Edit selected line...", cur_txt, ui.FieldSpec { w: .Fill, h: .Fixed(24.0), style: fld_st }, { move val => Msg.EditorSetLineText { value: move val } })
+        }
+    }
+}
+
+fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let pad_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let lbl_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let val_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.5, true) })
+    let hdr_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
+    let row_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.5, false) })
+    let track_st = v.style(ui.Style { bg: .Some(c_surface()), radius: 4.0, clip_children: true })
+    let cpu_fill = v.style(ui.Style { bg: .Some(c_accent()), radius: 4.0 })
+    let ram_fill = v.style(ui.Style { bg: .Some(c_ok()), radius: 4.0 })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 5.0,
+        border_w: 0.5,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(8.0, 2.0),
+    })
+
+    let ram_pct: f32 = if s.sys.mem_total_mb > 0 {
+        (s.sys.mem_used_mb.to_f32() / s.sys.mem_total_mb.to_f32()) * 100.0
+    } else {
+        0.0
+    }
+    let cpu_w: f32 = (s.sys.cpu_pct.to_f32() / 100.0) * 320.0
+    let ram_w: f32 = (ram_pct / 100.0) * 320.0
+
+    v.col("mon_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("mon_top", ui.Box { w: .Fill, gap: 10.0, style: pad_st }) { mut v =>
+            v.row("mon_hdr_r", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("mon_up", "Uptime ${hal.format_uptime(s.sys.uptime_secs)}", lbl_t)
+                v.space()
+                v.row("mon_ref", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                    v.on_click(.RefreshMonitor)
+                    v.text("mon_ref_t", "Refresh", lbl_t)
+                }
+            }
+            v.col("mon_cpu_g", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("mon_cpu_r", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("mon_cpu_l", "CPU", lbl_t)
+                    v.space()
+                    v.text("mon_cpu_v", "${s.sys.cpu_pct}%", val_t)
+                }
+                v.row("mon_cpu_tr", ui.Box { w: .Fixed(320.0), h: .Fixed(6.0), style: track_st }) { mut v =>
+                    v.rect("mon_cpu_fl", ui.Box { w: .Fixed(if cpu_w < 2.0 { 2.0 } else { cpu_w }), h: .Fill, style: cpu_fill })
+                }
+            }
+            v.col("mon_ram_g", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("mon_ram_r", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("mon_ram_l", "Memory", lbl_t)
+                    v.space()
+                    v.text("mon_ram_v", "${hal.format_gb(s.sys.mem_used_mb)} / ${hal.format_gb(s.sys.mem_total_mb)}", val_t)
+                }
+                v.row("mon_ram_tr", ui.Box { w: .Fixed(320.0), h: .Fixed(6.0), style: track_st }) { mut v =>
+                    v.rect("mon_ram_fl", ui.Box { w: .Fixed(if ram_w < 2.0 { 2.0 } else { ram_w }), h: .Fill, style: ram_fill })
+                }
+            }
+        }
+        v.rect("mon_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.row("mon_cols", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text("mc_pid", "PID", hdr_t)
+            v.spacer("mc_s1", .Fixed(24.0), .Fixed(1.0))
+            v.text("mc_name", "PROCESS", hdr_t)
+            v.space()
+            v.text("mc_mem", "RAM", hdr_t)
+        }
+        v.scroll("mon_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            v.col("mon_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for i in 0..s.sys.procs.len() {
+                    let p = s.sys.procs[i]
+                    v.row("mp_${i}", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+                        v.text("mpp_${i}", "${p.pid}", hdr_t)
+                        v.spacer("mps_${i}", .Fixed(18.0), .Fixed(1.0))
+                        v.text("mpn_${i}", p.name, row_t)
+                        v.space()
+                        v.text("mpm_${i}", "${p.mem_mb} MB", hdr_t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let focused = s.wm.focused_id == w.id
+    let frame_st = v.style(ui.Style {
+        bg: .Some(c_win_bg()),
+        radius: 10.0,
+        clip_children: true,
+        border_w: if focused { 1.0 } else { 0.6 },
+        border: .Some(if focused { c_border_focus() } else { c_border() }),
+    })
+    let hdr_st = v.style(ui.Style {
+        bg: .Some(if focused { c_win_hdr_focus() } else { c_win_hdr() }),
+        pad: ui.Insets.xy(10.0, 0.0),
+    })
+    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let dot_st = v.style(ui.Style { bg: .Some(if focused { c_accent() } else { c_ink_muted() }), corners: .Circle })
+    let title_t = v.style(ui.Style {
+        color: .Some(if focused { c_ink() } else { c_ink_sub() }),
+        font: ui_font(f, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
+        text_trim: .Cap,
+    })
+    let ctl_st = v.style(ui.Style {
+        hover_bg: .Some(c_hover()),
+        radius: 5.0,
+    })
+    let ctl_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 11.0, false), text_trim: .Cap })
+    let cls_st = v.style(ui.Style {
+        hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.25)),
+        radius: 5.0,
+    })
+
+    let win_id = w.id
+    let resize_grip_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.10)),
+        hover_bg: .Some(c_accent_soft()),
+        radius: 4.0,
+    })
+    v.stack("win_wrap_${win_id}", ui.Box { w: .Fill, h: .Fill, style: frame_st }) { mut v =>
+    v.col("win_${win_id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("wh_${win_id}", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 7.0, align: .Center, style: hdr_st }) { mut v =>
+            v.on_click(.FocusWindow(win_id))
+            if floating {
+                v.on_drag({ ev =>
+                    if ev.kind is .Move {
+                        .Some(Msg.DragFloat { id: win_id, dx: ev.dx, dy: ev.dy })
+                    } else if ev.kind is .Start {
+                        .Some(Msg.FocusWindow(win_id))
+                    } else {
+                        .None
+                    }
+                })
+            }
+            v.rect("wd_${win_id}", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st })
+            v.text("wt_${win_id}", w.title, title_t)
+            v.space()
+            if floating {
+                v.row("wml_${win_id}", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                    v.on_click(.NudgeFloat { id: win_id, dx: -36.0, dy: 0.0 })
+                    v.text("wmlt_${win_id}", "<", ctl_t)
+                }
+                v.row("wmr_${win_id}", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                    v.on_click(.NudgeFloat { id: win_id, dx: 36.0, dy: 0.0 })
+                    v.text("wmrt_${win_id}", ">", ctl_t)
+                }
+            }
+            v.row("wmx_${win_id}", ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                v.on_click(.ToggleMaximize(win_id))
+                v.text("wmxt_${win_id}", if w.maximized { "-" } else { "+" }, ctl_t)
+            }
+            v.row("wcl_${win_id}", ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: cls_st }) { mut v =>
+                v.on_click(.CloseWindow(win_id))
+                v.text("wclt_${win_id}", "x", ctl_t)
+            }
+        }
+        v.rect("wsep_${win_id}", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        match w.kind {
+            .Terminal => draw_terminal_body(s, mut v),
+            .Files => draw_files_body(s, mut v),
+            .Editor => draw_editor_body(s, mut v),
+            .Monitor => draw_monitor_body(s, mut v),
+        }
+    }
+    if floating {
+        v.col("wrs_l_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(3.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+            v.row("wrs_${win_id}", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), style: resize_grip_st }) { mut v =>
+                v.on_drag({ ev =>
+                    if ev.kind is .Move {
+                        .Some(Msg.ResizeFloat { id: win_id, dw: ev.dx, dh: ev.dy })
+                    } else if ev.kind is .Start {
+                        .Some(Msg.FocusWindow(win_id))
+                    } else {
+                        .None
+                    }
+                })
+            }
+        }
+    }
+    }
+}
+
+fn draw_stage(s: AppState, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
+    let stage_st = v.style(ui.Style { bg: .Some(c_canvas()), pad: ui.Insets.all(8.0) })
+    if ws_ids.len() == 0 {
+        let emp_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: ui_font(f, 14.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+        let cta_st = v.style(ui.Style {
+            bg: .Some(c_surface()),
+            hover_bg: .Some(c_hover()),
+            radius: 8.0,
+            border_w: 0.6,
+            border: .Some(c_border()),
+            pad: ui.Insets.xy(14.0, 8.0),
+        })
+        let cta_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+        v.col("stage_empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: stage_st }) { mut v =>
+            v.text("emp_t", "Workspace ${s.wm.active_workspace} is empty", emp_t)
+            v.row("emp_open", ui.Box { w: .Hug, h: .Hug, style: cta_st }) { mut v =>
+                v.on_click(.OpenPalette)
+                v.text("emp_ot", "Open Command Palette (Ctrl+K)", cta_t)
+            }
+        }
+        return
+    }
+
+    if s.wm.has_maximized(s.wm.active_workspace) is .Some(mid) {
+        if s.wm.window_by_id(mid) is .Some(mw) {
+            v.col("stage_max", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
+                draw_window_frame(s, mw, false, mut v)
+            }
+            return
+        }
+    }
+
+    match s.wm.layout {
+        .Tiling => {
+            if ws_ids.len() == 1 {
+                if s.wm.window_by_id(ws_ids[0]) is .Some(w0) {
+                    v.col("stage_t1", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
+                        draw_window_frame(s, w0, false, mut v)
+                    }
+                }
+            } else {
+                v.row("stage_tile", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: stage_st }) { mut v =>
+                    if s.wm.window_by_id(ws_ids[0]) is .Some(master) {
+                        v.col("tile_master", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            draw_window_frame(s, master, false, mut v)
+                        }
+                    }
+                    v.col("tile_stack", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                        for i in 1..ws_ids.len() {
+                            if s.wm.window_by_id(ws_ids[i]) is .Some(sw) {
+                                v.col("ts_${sw.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                    draw_window_frame(s, sw, false, mut v)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .Floating => {
+            v.stack("stage_float", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
+                for id in ws_ids {
+                    if s.wm.window_by_id(id) is .Some(fw) {
+                        let r = fw.float_rect
+                        let pad = v.style(ui.Style {
+                            pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0, specified: true },
+                            blocks_input: false,
+                        })
+                        v.row("fl_pos_${id}", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: pad }) { mut v =>
+                            v.col("fl_box_${id}", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v =>
+                                draw_window_frame(s, fw, true, mut v)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_palette(s: AppState, mut v: ui.View<Msg>) {
+    if !s.palette_open { return }
+    let f = s.fonts_loaded
+    let items = palette_items(s)
+    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let modal_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_win_hdr()),
+        radius: 12.0,
+        border_w: 0.8,
+        border: .Some(c_border_focus()),
+        pad: ui.Insets.all(14.0),
+    })
+    let in_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_canvas()),
+        radius: 8.0,
+        border_w: 0.6,
+        border: .Some(c_border()),
+        pad: ui.Insets.xy(12.0, 0.0),
+    })
+    let fld_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(ui.Color.clear()),
+        color: .Some(if s.palette_query.is_empty() { c_ink_muted() } else { c_ink() }),
+        caret_ink: .Some(c_accent()),
+        font: ui_font(f, 13.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR),
+        pad: ui.Insets.zero(),
+    })
+    let row_on = v.style(ui.Style { overlay: true, bg: .Some(c_accent_soft()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let row_off = v.style(ui.Style { overlay: true, hover_bg: .Some(c_hover()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let det_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
+
+    v.col("pal_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.ClosePalette)
+    }
+    v.col("pal_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Start, pad: ui.Insets { left: 0.0, top: 88.0, right: 0.0, bottom: 0.0, specified: true }, style: layer_st }) { mut v =>
+        v.col("pal_modal", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 10.0, style: modal_st }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .ClosePalette)
+            v.key(.Down, ui.Mods {}, .PaletteMove(1))
+            v.key(.Up, ui.Mods {}, .PaletteMove(-1))
+            v.key(.Enter, ui.Mods {}, .PaletteConfirm)
+            v.on_click(.Noop)
+            v.row("pal_in_b", ui.Box { w: .Fill, h: .Fixed(38.0), align: .Center, style: in_st }) { mut v =>
+                v.field("pal_in", "Search apps, workspaces, or launch a program...", s.palette_query, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: fld_st }, { move val => Msg.SetPaletteQuery { value: move val } })
+            }
+            v.col("pal_list", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                let cap = if items.len() > 8 { 8 } else { items.len() }
+                for i in 0..cap {
+                    let item = items[i]
+                    let active = i == s.palette_idx
+                    v.row("pi_${i}", ui.Box { w: .Fill, align: .Center, style: if active { row_on } else { row_off } }) { mut v =>
+                        v.on_click(.RunPaletteItem(item.action.clone()))
+                        v.text("pil_${i}", item.label, lbl_t)
+                        v.space()
+                        v.text("pid_${i}", item.detail, det_t)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_power_menu(s: AppState, mut v: ui.View<Msg>) {
+    if !s.power_menu_open { return }
+    let f = s.fonts_loaded
+    let bg_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.01)) })
+    let layer_st = v.style(ui.Style {
+        overlay: true,
+        blocks_input: false,
+        pad: ui.Insets { left: 0.0, top: 46.0, right: 12.0, bottom: 0.0, specified: true },
+    })
+    let card_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_win_hdr()),
+        radius: 10.0,
+        border_w: 0.8,
+        border: .Some(c_border()),
+        pad: ui.Insets.all(8.0),
+    })
+    let item_st = v.style(ui.Style { overlay: true, hover_bg: .Some(c_hover()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let danger_st = v.style(ui.Style { overlay: true, hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.20)), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(c_seam()) })
+    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let danger_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF87171, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let hint_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.0, false) })
+
+    v.col("pwr_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.ClosePowerMenu)
+    }
+    v.col("pwr_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Start, style: layer_st }) { mut v =>
+        v.col("pwr_card", ui.Box { w: .Fixed(220.0), h: .Hug, gap: 2.0, style: card_st }) { mut v =>
+            v.on_click(.Noop)
+            v.row("pwr_fs", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.ToggleFullscreen)
+                v.text("pwr_fs_t", if s.fullscreen { "Exit Fullscreen" } else { "Fullscreen" }, lbl_t)
+                v.space()
+                v.text("pwr_fs_k", "F11", hint_t)
+            }
+            v.row("pwr_lk", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.LockScreen)
+                v.text("pwr_lk_t", "Lock Screen", lbl_t)
+            }
+            v.row("pwr_ex", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.QuitShell)
+                v.text("pwr_ex_t", "Exit Stratum", lbl_t)
+            }
+            v.rect("pwr_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+            v.row("pwr_rb", ui.Box { w: .Fill, align: .Center, style: danger_st }) { mut v =>
+                v.on_click(.RequestPower(.Reboot))
+                v.text("pwr_rb_t", "Reboot", danger_t)
+            }
+            v.row("pwr_sd", ui.Box { w: .Fill, align: .Center, style: danger_st }) { mut v =>
+                v.on_click(.RequestPower(.Shutdown))
+                v.text("pwr_sd_t", "Shutdown", danger_t)
+            }
+        }
+    }
+}
+
+fn draw_power_confirm(s: AppState, mut v: ui.View<Msg>) {
+    let .Some(act) = s.confirm_power else { return }
+    let f = s.fonts_loaded
+    let name = hal.power_label(act)
+    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let modal_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_win_hdr()),
+        radius: 12.0,
+        border_w: 0.8,
+        border: .Some(ui.Color.from_rgb(0xEF4444, 0.50)),
+        pad: ui.Insets.all(20.0),
+    })
+    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
+    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.85)), hover_bg: .Some(c_err()), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+
+    v.col("pc_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.CancelPower)
+    }
+    v.col("pc_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: layer_st }) { mut v =>
+        v.col("pc_modal", ui.Box { w: .Fixed(360.0), h: .Hug, gap: 12.0, style: modal_st }) { mut v =>
+            v.on_click(.Noop)
+            v.text("pc_title", "${name} this computer?", title_t)
+            v.text("pc_sub", "Unsaved work in other apps may be lost.", sub_t)
+            v.row("pc_btns", ui.Box { w: .Fill, gap: 8.0, justify: .End }) { mut v =>
+                v.row("pc_no", ui.Box { w: .Hug, h: .Hug, style: cancel_st }) { mut v =>
+                    v.on_click(.CancelPower)
+                    v.text("pc_no_t", "Cancel", btn_t)
+                }
+                v.row("pc_yes", ui.Box { w: .Hug, h: .Hug, style: ok_st }) { mut v =>
+                    v.on_click(.ConfirmPower)
+                    v.text("pc_yes_t", name, btn_t)
+                }
+            }
+        }
+    }
+}
+
+fn draw_lock_screen(s: AppState, mut v: ui.View<Msg>) {
+    if !s.locked { return }
+    let f = s.fonts_loaded
+    let bg_st = v.style(ui.Style { bg: .Some(c_canvas()), overlay: true, blocks_input: true })
+    let brand_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let clk_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 56.0, true) })
+    let up_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 12.5, false) })
+    let btn_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(c_surface()),
+        hover_bg: .Some(c_hover()),
+        radius: 8.0,
+        border_w: 0.8,
+        border: .Some(c_border_focus()),
+        pad: ui.Insets.xy(22.0, 10.0),
+    })
+    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+
+    v.col("lock_screen", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, style: bg_st }) { mut v =>
+        v.key(.Enter, ui.Mods {}, .UnlockScreen)
+        v.key(.Space, ui.Mods {}, .UnlockScreen)
+        v.text("lk_brand", "STRATUM", brand_t)
+        v.text("lk_clk", s.sys.clock, clk_t)
+        v.text("lk_up", "Uptime ${hal.format_uptime(s.sys.uptime_secs)}", up_t)
+        v.spacer("lk_sp", .Fixed(1.0), .Fixed(12.0))
+        v.row("lk_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+            v.on_click(.UnlockScreen)
+            v.text("lk_btn_t", "Unlock Session", btn_t)
+        }
+    }
+}
+
+pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let k_ch: u32 = 'k'
+    let s_ch: u32 = 's'
+    let t_ch: u32 = 't'
+    v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleFullscreen)
+    v.key(.Char { ch: k_ch }, ui.Mods { ctrl: true }, .OpenPalette)
+    v.key(.Char { ch: s_ch }, ui.Mods { ctrl: true }, .EditorSave)
+    v.key(.Char { ch: t_ch }, ui.Mods { opt: true }, .ToggleLayout)
+    v.key(.Escape, ui.Mods {}, .EscapeKey)
+    for ws in 1u64..=5u64 {
+        let digit: u32 = '0' + ws.to_u32()
+        v.key(.Char { ch: digit }, ui.Mods { ctrl: true }, .SwitchWorkspace(ws))
+    }
+
+    v.stack("stratum_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("shell_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            draw_top_bar(s, mut v)
+            draw_stage(s, mut v)
+        }
+        draw_palette(s, mut v)
+        draw_power_menu(s, mut v)
+        draw_power_confirm(s, mut v)
+        draw_lock_screen(s, mut v)
+        if !s.toast.is_empty() {
+            let toast_st = v.style(ui.Style {
+                overlay: true,
+                bg: .Some(c_win_hdr_focus()),
+                hover_bg: .Some(c_hover()),
+                radius: 8.0,
+                border_w: 0.6,
+                border: .Some(c_border_focus()),
+                pad: ui.Insets.xy(12.0, 8.0),
+            })
+            let toast_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(s.fonts_loaded, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+            v.col("toast_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+                v.row("toast_box", ui.Box { w: .Hug, h: .Hug, style: toast_st }) { mut v =>
+                    v.on_click(.DismissToast)
+                    v.text("toast_t", s.toast, toast_t)
+                }
+            }
+        }
+    }
+}
