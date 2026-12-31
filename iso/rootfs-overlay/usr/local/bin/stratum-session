@@ -8,6 +8,7 @@ if [[ "$CMDLINE" == *"stratum.debug=1"* ]]; then
 fi
 
 export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=labwc
 export STRATUM_KIOSK=1
 
 if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
@@ -34,14 +35,14 @@ fi
 LOG_FILE="/tmp/stratum-session.log"
 
 while true; do
-  echo "[stratum-session] launching cage + stratum --kiosk ($(date -Is))" >> "$LOG_FILE"
-  cage -s -- /opt/stratum/stratum --kiosk >> "$LOG_FILE" 2>&1
+  echo "[stratum-session] launching labwc + XWayland + stratum ($(date -Is))" >> "$LOG_FILE"
+  dbus-run-session -- labwc >> "$LOG_FILE" 2>&1
   EXIT_CODE=$?
   echo "[stratum-session] exited with code ${EXIT_CODE}" >> "$LOG_FILE"
   clear
   echo "StratumOS session ended (exit code: ${EXIT_CODE}). Log: ${LOG_FILE}"
   echo ""
-  echo "  [R] Restart Stratum"
+  echo "  [R] Restart StratumOS"
   echo "  [S] Bash shell"
   echo "  [B] Reboot"
   echo "  [P] Poweroff"

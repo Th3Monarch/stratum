@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.1.0'
+        default: '0.2.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -181,15 +181,15 @@ jobs:
           cat > /tmp/iso-release-notes.md <<EOF
           # StratumOS ${TAG} (Bootable Live ISO)
 
-          Bootable hybrid **UEFI + Legacy BIOS** live image running **Stratum** (native GPU desktop OS shell in **Blood \`v0.0.29\`**) on top of Ubuntu 24.04 (\`noble\`) kernel + Mesa/Vulkan + \`cage\`.
+          Bootable hybrid **UEFI + Legacy BIOS** live image running **Stratum** (native GPU desktop OS shell in **Blood \`v0.0.29\`**) on top of Ubuntu 24.04 (\`noble\`) kernel + **labwc / XWayland** + **PipeWire** + **Wine / DXVK** + Mesa/Vulkan.
 
           ## Assets
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
           ## Verification
-          - Built automatically in GitHub Actions (\`ubuntu-24.04\`).
-          - Verified with \`ldd\` inside chroot (zero missing libraries).
+          - Built automatically in GitHub Actions (\`ubuntu-24.04\`), size verified \`< 1.9 GiB\`.
+          - Verified with \`ldd\` inside chroot (zero missing libraries) + \`labwc\`, \`Xwayland\`, \`wine\`, \`wpctl\`, \`nmcli\`.
           - Boot-tested in **QEMU + OVMF (UEFI)** reaching \`STRATUMOS_READY\` on serial console.
 
           ## Quick Start

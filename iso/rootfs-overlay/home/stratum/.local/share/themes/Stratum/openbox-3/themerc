@@ -1,0 +1,21 @@
+# Stratum Matte Graphite theme for labwc (Openbox 3)
+border.width: 1
+padding.width: 6
+padding.height: 4
+
+window.active.title.bg.color: #18181C
+window.active.border.color: #5E9EFF
+window.active.label.text.color: #EDEDED
+window.active.button.unpressed.image.color: #A1A1AA
+
+window.inactive.title.bg.color: #141417
+window.inactive.border.color: #2A2A33
+window.inactive.label.text.color: #71717A
+window.inactive.button.unpressed.image.color: #71717A
+
+menu.items.bg.color: #18181C
+menu.items.text.color: #EDEDED
+menu.items.active.bg.color: #23232A
+menu.items.active.text.color: #5E9EFF
+menu.border.color: #2A2A33
+menu.border.width: 1

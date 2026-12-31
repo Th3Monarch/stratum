@@ -70,13 +70,13 @@ On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console
 - `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
 - `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
 
-## Bootable Live ISO (Phase 2)
+## Bootable Live ISO (StratumOS 0.2.0 — Milestone A)
 
-Stratum ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)) and a GitHub Actions workflow ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) that:
+StratumOS ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)) and GitHub Actions workflow ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) delivering Windows 11 ergonomics on top of the Linux kernel:
 
-- Bootstraps an Ubuntu 24.04 (`noble`) kernel + Mesa/Vulkan + `cage` Wayland live OS with `stratum --kiosk` autologin on `tty1`.
-- Verifies shared library resolution (`ldd`) inside chroot and boots the final ISO in **QEMU + OVMF (UEFI)** asserting `STRATUMOS_READY`.
-- Publishes `StratumOS-0.1.0-x86_64.iso` and `SHA256SUMS.txt` to [GitHub Releases](https://github.com/Th3Monarch/stratum/releases).
+- **`labwc` + `XWayland` + PipeWire + Wine/DXVK** preinstalled (`< 1.9 GiB` zstd-19 squashfs).
+- Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps), **Stratum Settings**, and click-to-run `.exe`/`.msi` inside **Files**.
+- Verified with `ldd` inside chroot and booted in **QEMU + OVMF (UEFI)** asserting `STRATUMOS_READY ... labwc=ok wine=ok audio=ok net=ok`.
 
 See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), Secure Boot notes, default credentials (`stratum` / `stratum`), and QEMU commands.
 

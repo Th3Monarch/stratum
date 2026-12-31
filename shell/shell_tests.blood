@@ -107,3 +107,51 @@ test "floating drag, resize, power confirmation, lock screen, and fullscreen fla
         ev_ch.close_drain { move _ => () }
     }
 }
+
+test "start menu, quick settings, store, settings, taskbar minimize/restore, and snap work" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState {}
+
+        // Taskbar active-window click minimizes, next click restores
+        assert s.wm.focused_id == 1
+        handle_msg(mut s, .TaskbarClickApp(.Terminal), cmd_tx, ev_ch)
+        assert s.wm.visible_workspace_windows(1).len() == 2
+        handle_msg(mut s, .TaskbarClickApp(.Terminal), cmd_tx, ev_ch)
+        assert s.wm.visible_workspace_windows(1).len() == 3
+        assert s.wm.focused_id == 1
+
+        // Snap & taskbar alignment
+        handle_msg(mut s, .SnapFocused(.Left), cmd_tx, ev_ch)
+        assert s.wm.layout == .Floating
+        handle_msg(mut s, .ToggleTaskbarAlign, cmd_tx, ev_ch)
+        assert s.config.taskbar_align == "left"
+
+        // Store & Settings render headlessly
+        handle_msg(mut s, .OpenApp(.Store), cmd_tx, ev_ch)
+        handle_msg(mut s, .OpenApp(.Settings), cmd_tx, ev_ch)
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+
+        let sc_sm = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        handle_msg(mut s, .ToggleStartMenu, cmd_tx, ev_ch)
+        assert s.start_menu_open
+        let _ = sc_sm.step_with(s.clone(), mut shell, text, draw)
+        assert sc_sm.rect_of(ui.key("stratum_root").child("sm_layer").child("sm_card")) is .Some(_)
+
+        let sc_qs = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        handle_msg(mut s, .ToggleQuickSettings, cmd_tx, ev_ch)
+        assert !s.start_menu_open && s.quick_settings_open
+        let _ = sc_qs.step_with(s.clone(), mut shell, text, draw)
+        assert sc_qs.rect_of(ui.key("stratum_root").child("qs_layer").child("qs_card")) is .Some(_)
+
+        handle_msg(mut s, .EscapeKey, cmd_tx, ev_ch)
+        assert !s.quick_settings_open
+
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}

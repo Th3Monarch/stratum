@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 BINARY="${REPO_ROOT}/dist/stratum"
 FONTS_DIR="${REPO_ROOT}/fonts"
-VERSION="0.1.0"
+VERSION="0.2.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -76,7 +76,7 @@ mount --bind /dev/pts "$ROOTFS/dev/pts"
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sysfs "$ROOTFS/sys"
 
-echo "==> [3/7] Installing Linux kernel, live-boot, cage, Mesa/Vulkan & runtime libs..."
+echo "==> [3/7] Installing Linux kernel, labwc, XWayland, PipeWire, Wine/DXVK & Mesa/Vulkan..."
 PKGS=(
   linux-image-generic
   live-boot
@@ -87,8 +87,22 @@ PKGS=(
   polkitd
   network-manager
   sudo
-  cage
+  labwc
+  xwayland
+  wl-clipboard
+  wlr-randr
+  xdg-desktop-portal
+  xdg-desktop-portal-wlr
   seatd
+  pipewire
+  pipewire-pulse
+  pipewire-alsa
+  wireplumber
+  libspa-0.2-modules
+  wine
+  wine64
+  fonts-dejavu-core
+  file
   mesa-vulkan-drivers
   libvulkan1
   libegl-mesa0
@@ -118,13 +132,16 @@ PKGS=(
   rfkill
   pciutils
   usbutils
-  xwayland
 )
 if [[ "$INCLUDE_FIRMWARE" -eq 1 ]]; then
   PKGS+=(linux-firmware)
 fi
 
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get update
+if chroot "$ROOTFS" apt-cache show dxvk >/dev/null 2>&1; then
+  echo "    DXVK package available in noble — including dxvk."
+  PKGS+=(dxvk)
+fi
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PKGS[@]}"
 
 echo "==> [4/7] Installing Stratum binary, fonts, overlay & user session..."
@@ -145,13 +162,14 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
 '
 
 cp -a "$OVERLAY"/. "$ROOTFS/"
-sed -i "s/0\.1\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+sed -i "s/0\.2\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
-chmod 0755 "$ROOTFS/usr/local/bin/stratum-session"
+chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run"
+chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
 chown -R 1000:1000 "$ROOTFS/home/stratum"
 chroot "$ROOTFS" systemctl enable stratum-boot-probe.service
 
-echo "==> [5/7] Verifying binary dependencies & regenerating initramfs..."
+echo "==> [5/7] Verifying binary dependencies, tools, cleaning docs & regenerating initramfs..."
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   echo "--- ldd /opt/stratum/stratum ---"
   ldd /opt/stratum/stratum
@@ -160,10 +178,15 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
     exit 1
   fi
   test -f /opt/stratum/fonts/geist-regular.ttf
-  command -v cage >/dev/null
+  command -v labwc >/dev/null
+  command -v Xwayland >/dev/null
+  (command -v wine64 >/dev/null || command -v wine >/dev/null)
+  command -v wpctl >/dev/null
+  command -v nmcli >/dev/null
   update-initramfs -u -k all
   apt-get clean
   rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+  rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/*
 '
 
 if [[ -n "$RESOLV_BACKUP" ]]; then
@@ -176,7 +199,7 @@ for mp in dev/pts dev proc sys; do
   umount "$ROOTFS/$mp"
 done
 
-echo "==> [6/7] Packing kernel, initrd & zstd squashfs..."
+echo "==> [6/7] Packing kernel, initrd & zstd-19 squashfs..."
 mkdir -p "$ISO_ROOT/live" "$ISO_ROOT/boot/grub"
 VMLINUZ="$(find "$ROOTFS/boot" -maxdepth 1 -name 'vmlinuz-*' | sort | tail -n 1)"
 INITRD="$(find "$ROOTFS/boot" -maxdepth 1 -name 'initrd.img-*' | sort | tail -n 1)"
@@ -188,7 +211,7 @@ cp "$VMLINUZ" "$ISO_ROOT/live/vmlinuz"
 cp "$INITRD" "$ISO_ROOT/live/initrd.img"
 
 mksquashfs "$ROOTFS" "$ISO_ROOT/live/filesystem.squashfs" \
-  -comp zstd -Xcompression-level 15 -b 1M -noappend
+  -comp zstd -Xcompression-level 19 -b 1M -noappend
 
 cat > "$ISO_ROOT/boot/grub/grub.cfg" <<EOF
 set default="0"
@@ -213,6 +236,14 @@ EOF
 ISO_PATH="$OUT_DIR/StratumOS-${VERSION}-x86_64.iso"
 echo "==> [7/7] Building hybrid UEFI + BIOS ISO: $ISO_PATH"
 grub-mkrescue -o "$ISO_PATH" "$ISO_ROOT" -- -volid STRATUMOS
+
+ISO_BYTES="$(stat -c%s "$ISO_PATH")"
+MAX_BYTES=2040109465
+echo "ISO size: ${ISO_BYTES} bytes (limit: ${MAX_BYTES} bytes / 1.9 GiB)"
+if [[ "$ISO_BYTES" -gt "$MAX_BYTES" ]]; then
+  echo "error: ISO exceeds 1.9 GiB limit (${ISO_BYTES} bytes)" >&2
+  exit 1
+fi
 
 (
   cd "$OUT_DIR"

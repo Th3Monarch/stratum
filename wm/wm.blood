@@ -8,6 +8,8 @@ pub enum AppKind {
     Files,
     Editor,
     Monitor,
+    Store,
+    Settings,
 }
 
 pub fn app_title(kind: AppKind) -> str {
@@ -16,7 +18,16 @@ pub fn app_title(kind: AppKind) -> str {
         .Files => "Files",
         .Editor => "Editor",
         .Monitor => "Monitor",
+        .Store => "Store",
+        .Settings => "Settings",
     }
+}
+
+@derive(Eq, Copy)
+pub enum SnapSide {
+    Left,
+    Right,
+    Full,
 }
 
 @derive(Eq, Copy)
@@ -50,6 +61,7 @@ pub struct Window {
     pub title: str = "",
     pub workspace: u64 = 1,
     pub maximized: bool = false,
+    pub minimized: bool = false,
     pub float_rect: WinRect = WinRect {},
 }
 
@@ -58,6 +70,7 @@ pub struct StratumConfig {
     pub layout: str = "tiling",
     pub active_workspace: u64 = 1,
     pub start_dir: str = "",
+    pub taskbar_align: str = "center",
     pub pinned_programs: Vec<str> = ["notepad", "calc", "explorer"],
     pub term_history: Vec<str> = [],
 }
@@ -194,8 +207,63 @@ pub fn WmState.toggle_layout(mut s: WmState) -> LayoutMode {
 pub fn WmState.toggle_maximize(mut s: WmState, id: u64) {
     for i in 0..s.windows.len() {
         if s.windows[i].id == id {
+            s.windows[i].minimized = false
             s.windows[i].maximized = !s.windows[i].maximized
             s.focused_id = id
+            s.bring_to_front(id)
+            return
+        }
+    }
+}
+
+pub fn WmState.toggle_minimize(mut s: WmState, id: u64) {
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            let next_min = !s.windows[i].minimized
+            s.windows[i].minimized = next_min
+            if !next_min {
+                s.active_workspace = s.windows[i].workspace
+                s.focused_id = id
+                s.bring_to_front(id)
+            } else if s.focused_id == id {
+                let vis = s.visible_workspace_windows(s.active_workspace)
+                s.focused_id = if vis.len() > 0 { vis[vis.len() - 1] } else { 0 }
+            }
+            return
+        }
+    }
+}
+
+pub fn WmState.snap_float(mut s: WmState, id: u64, side: SnapSide, area_w: f32, area_h: f32) {
+    s.layout = .Floating
+    let gap: f32 = 8.0
+    let target = match side {
+        .Left => WinRect {
+            x: gap,
+            y: gap,
+            w: (area_w / 2.0) - 12.0,
+            h: area_h - 16.0,
+        },
+        .Right => WinRect {
+            x: (area_w / 2.0) + 4.0,
+            y: gap,
+            w: (area_w / 2.0) - 12.0,
+            h: area_h - 16.0,
+        },
+        .Full => WinRect {
+            x: gap,
+            y: gap,
+            w: area_w - 16.0,
+            h: area_h - 16.0,
+        },
+    }
+    for i in 0..s.windows.len() {
+        if s.windows[i].id == id {
+            s.windows[i].minimized = false
+            s.windows[i].maximized = false
+            s.windows[i].float_rect = clamp_rect(target, area_w, area_h)
+            s.focused_id = id
+            s.bring_to_front(id)
             return
         }
     }
@@ -246,6 +314,14 @@ pub fn WmState.workspace_windows(s: WmState, ws: u64) -> Vec<u64> {
     out
 }
 
+pub fn WmState.visible_workspace_windows(s: WmState, ws: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in s.windows {
+        if w.workspace == ws && !w.minimized { out.push(w.id) }
+    }
+    out
+}
+
 pub fn WmState.workspace_count(s: WmState, ws: u64) -> u64 {
     let count: u64 = 0
     for w in s.windows {
@@ -263,7 +339,7 @@ pub fn WmState.window_by_id(s: WmState, id: u64) -> Option<Window> {
 
 pub fn WmState.has_maximized(s: WmState, ws: u64) -> Option<u64> {
     for w in s.windows {
-        if w.workspace == ws && w.maximized { return .Some(w.id) }
+        if w.workspace == ws && w.maximized && !w.minimized { return .Some(w.id) }
     }
     .None
 }

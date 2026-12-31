@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export WINEPREFIX="${WINEPREFIX:-${HOME}/.stratum-wine}"
+export WINEARCH="${WINEARCH:-win64}"
+export WINEDEBUG="${WINEDEBUG:--all}"
+
+if [[ -d /usr/lib/x86_64-linux-gnu/dxvk || -d /usr/share/dxvk ]]; then
+  export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:-d3d9,d3d10core,d3d11,dxgi=n,b}"
+fi
+
+mkdir -p "$WINEPREFIX"
+LOG_FILE="/tmp/stratum-wine.log"
+echo "[stratum-wine-run] $(date -Is) args=$*" >> "$LOG_FILE"
+
+if command -v wine64 >/dev/null 2>&1; then
+  exec wine64 "$@" >> "$LOG_FILE" 2>&1
+elif command -v wine >/dev/null 2>&1; then
+  exec wine "$@" >> "$LOG_FILE" 2>&1
+else
+  echo "error: wine64/wine not installed" >&2
+  exit 127
+fi

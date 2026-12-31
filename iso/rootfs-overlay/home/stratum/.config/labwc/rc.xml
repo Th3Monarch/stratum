@@ -1,0 +1,44 @@
+<?xml version="1.0"?>
+<labwc_config>
+  <theme>
+    <name>Stratum</name>
+    <cornerRadius>8</cornerRadius>
+    <keepBorder>yes</keepBorder>
+  </theme>
+
+  <windowRules>
+    <windowRule identifier="*" title="Stratum">
+      <action name="Maximize" />
+      <serverDecoration>no</serverDecoration>
+    </windowRule>
+    <windowRule identifier="stratum">
+      <action name="Maximize" />
+      <serverDecoration>no</serverDecoration>
+    </windowRule>
+  </windowRules>
+
+  <keyboard>
+    <default />
+    <keybind key="A-Tab">
+      <action name="NextWindow" />
+    </keybind>
+    <keybind key="A-S-Tab">
+      <action name="PreviousWindow" />
+    </keybind>
+    <keybind key="A-F4">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-Left">
+      <action name="SnapToEdge" direction="left" />
+    </keybind>
+    <keybind key="W-Right">
+      <action name="SnapToEdge" direction="right" />
+    </keybind>
+    <keybind key="W-Up">
+      <action name="ToggleMaximize" />
+    </keybind>
+    <keybind key="W-d">
+      <action name="ToggleShowDesktop" />
+    </keybind>
+  </keyboard>
+</labwc_config>

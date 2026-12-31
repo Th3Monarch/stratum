@@ -21,15 +21,86 @@ pub struct FileEntry {
     pub size_bytes: u64 = 0,
 }
 
+pub struct WifiNet {
+    pub ssid: str = "",
+    pub signal: str = "",
+    pub active: bool = false,
+}
+
+pub struct StoreApp {
+    pub id: str = "",
+    pub name: str = "",
+    pub category: str = "",
+    pub summary: str = "",
+    pub apt_pkg: str = "",
+}
+
+pub fn store_catalog() -> Vec<StoreApp> {
+    [
+        StoreApp {
+            id: "browser",
+            name: "GNOME Web (Epiphany)",
+            category: "Internet",
+            summary: "Fast native WebKit browser",
+            apt_pkg: "epiphany-browser",
+        },
+        StoreApp {
+            id: "vlc",
+            name: "VLC Media Player",
+            category: "Media",
+            summary: "Universal video & audio player",
+            apt_pkg: "vlc",
+        },
+        StoreApp {
+            id: "gimp",
+            name: "GIMP",
+            category: "Graphics",
+            summary: "Image editor & retouching",
+            apt_pkg: "gimp",
+        },
+        StoreApp {
+            id: "libreoffice",
+            name: "LibreOffice Writer",
+            category: "Office",
+            summary: "Documents & DOCX compatible",
+            apt_pkg: "libreoffice-writer",
+        },
+        StoreApp {
+            id: "devtools",
+            name: "Git & Build Tools",
+            category: "Developer",
+            summary: "git, gcc, cmake, python3, ripgrep",
+            apt_pkg: "git build-essential cmake python3 ripgrep",
+        },
+        StoreApp {
+            id: "htop",
+            name: "System Utilities",
+            category: "System",
+            summary: "htop, tmux, unzip",
+            apt_pkg: "htop tmux unzip",
+        },
+    ]
+}
+
 pub enum WorkerCmd {
     RunCommand { cwd: str, cmd: str },
     RefreshSys,
+    RefreshHw,
+    SetVolume { pct: i32 },
+    ToggleMute,
+    ConnectWifi { ssid: str, password: str },
+    InstallStoreApp { id: str, name: str, apt_pkg: str },
+    LaunchWindowsExe { path: str },
     Quit,
 }
 
 pub enum WorkerEvent {
     CommandDone { cmd: str, output: str, ok: bool, new_cwd: str },
     SysUpdated { snap: hal.SysSnapshot },
+    HwUpdated { vol_pct: i32, muted: bool, net_status: str, wifi_list: Vec<WifiNet>, wine_ready: bool },
+    WifiResult { ok: bool, message: str },
+    StoreInstallDone { id: str, name: str, ok: bool, summary: str },
+    ExeLaunched { name: str, ok: bool, detail: str },
 }
 
 pub enum PaletteAction {
@@ -58,12 +129,33 @@ pub enum Msg {
     FocusWindow(u64),
     FocusNext,
     ToggleMaximize(u64),
+    MinimizeWindow(u64),
+    TaskbarClickApp(wm.AppKind),
+    SnapFocused(wm.SnapSide),
+    ToggleTaskbarAlign,
     SwitchWorkspace(u64),
     MoveFocusedToWs(u64),
     ToggleLayout,
     NudgeFloat { id: u64, dx: f32, dy: f32 },
     DragFloat { id: u64, dx: f32, dy: f32 },
     ResizeFloat { id: u64, dw: f32, dh: f32 },
+    // Start Menu & Quick Settings
+    ToggleStartMenu,
+    CloseStartMenu,
+    SetStartQuery { value: str },
+    ToggleQuickSettings,
+    CloseQuickSettings,
+    // Audio & Wi-Fi
+    RefreshHw,
+    AdjustVolume(i32),
+    ToggleMute,
+    SelectWifiSsid(str),
+    SetWifiPassword { value: str },
+    ConnectWifi,
+    // Store & Wine
+    InstallStoreApp(str),
+    OpenWineConfig,
+    OpenWineFolder,
     // Session / Power
     ToggleFullscreen,
     TogglePowerMenu,
@@ -148,6 +240,22 @@ pub struct AppState {
     pub locked: bool = false,
     pub quit_requested: bool = false,
     pub fullscreen_toggle_requested: bool = false,
+    // Start Menu & Quick Settings
+    pub start_menu_open: bool = false,
+    pub start_query: str = "",
+    pub quick_settings_open: bool = false,
+    // Audio & Wi-Fi
+    pub vol_pct: i32 = 75,
+    pub vol_muted: bool = false,
+    pub net_status: str = "Local",
+    pub wifi_list: Vec<WifiNet> = [],
+    pub wifi_selected_ssid: str = "",
+    pub wifi_password: str = "",
+    // Wine & Store
+    pub wine_ready: bool = false,
+    pub store_busy_id: str = "",
+    pub store_status: str = "",
+    pub store_installed: Vec<str> = [],
 }
 
 pub fn home_dir() -> str needs { std.sys.Env } {
@@ -234,7 +342,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.1.0 — native GPU desktop shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Stratum 0.2.0 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
     let f_entries = match list_directory(start_dir) {
@@ -330,6 +438,8 @@ pub fn palette_items(s: AppState) -> Vec<PaletteItem> {
         PaletteItem { label: "Open Files", detail: "Explorer", action: .OpenApp(.Files) },
         PaletteItem { label: "Open Editor", detail: "Text", action: .OpenApp(.Editor) },
         PaletteItem { label: "Open Monitor", detail: "CPU / RAM / Procs", action: .OpenApp(.Monitor) },
+        PaletteItem { label: "Open Store", detail: "1-click apps", action: .OpenApp(.Store) },
+        PaletteItem { label: "Open Settings", detail: "System / Wine", action: .OpenApp(.Settings) },
         PaletteItem { label: "Edit config.json", detail: "Stratum config", action: .EditConfig },
         PaletteItem { label: "Toggle Tiling / Floating", detail: "Alt+T", action: .ToggleLayout },
         PaletteItem { label: "Toggle Fullscreen", detail: "F11", action: .ToggleFullscreen },
@@ -463,10 +573,36 @@ pub fn handle_msg(
                     .SysUpdated { snap } => {
                         s.sys = move snap
                     }
+                    .HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready } => {
+                        s.vol_pct = vol_pct
+                        s.vol_muted = muted
+                        s.net_status = net_status
+                        s.wifi_list = move wifi_list
+                        s.wine_ready = wine_ready
+                    }
+                    .WifiResult { ok, message } => {
+                        s.toast = message
+                        if ok {
+                            s.wifi_password = ""
+                            let _ = cmd_tx.try_send(WorkerCmd.RefreshHw)
+                        }
+                    }
+                    .StoreInstallDone { id, name, ok, summary } => {
+                        s.store_busy_id = ""
+                        s.store_status = summary.clone()
+                        s.toast = if ok { "Installed ${name}" } else { summary }
+                        if ok && !s.store_installed.any({ x => x == id }) {
+                            s.store_installed.push(id)
+                        }
+                    }
+                    .ExeLaunched { name, ok, detail } => {
+                        s.toast = if ok { "Launched ${name} (Wine/DXVK)" } else { detail }
+                    }
                 }
             }
         }
         .OpenApp(kind) => {
+            s.start_menu_open = false
             ensure_app_window(mut s, kind)
             std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
         }
@@ -476,6 +612,129 @@ pub fn handle_msg(
         .FocusWindow(id) => s.wm.focus_window(id)
         .FocusNext => s.wm.focus_next()
         .ToggleMaximize(id) => s.wm.toggle_maximize(id)
+        .MinimizeWindow(id) => s.wm.toggle_minimize(id)
+        .TaskbarClickApp(kind) => {
+            s.start_menu_open = false
+            s.quick_settings_open = false
+            s.power_menu_open = false
+            let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
+            for id in ws_ids {
+                if s.wm.window_by_id(id) is .Some(w) && w.kind == kind {
+                    if !w.minimized && s.wm.focused_id == id {
+                        s.wm.toggle_minimize(id)
+                    } else {
+                        for i in 0..s.wm.windows.len() {
+                            if s.wm.windows[i].id == id {
+                                s.wm.windows[i].minimized = false
+                            }
+                        }
+                        s.wm.focus_window(id)
+                    }
+                    return
+                }
+            }
+            let _ = s.wm.open_window(kind)
+            std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
+        }
+        .SnapFocused(side) => {
+            if s.wm.focused_id != 0 {
+                s.wm.snap_float(s.wm.focused_id, side, 1344.0, 776.0)
+                persist_layout_and_ws(mut s)
+            }
+        }
+        .ToggleTaskbarAlign => {
+            s.config.taskbar_align = if s.config.taskbar_align == "left" { "center" } else { "left" }
+            save_config(s.config_path, s.config)
+            s.toast = "Taskbar: ${s.config.taskbar_align}"
+        }
+        .ToggleStartMenu => {
+            s.start_menu_open = !s.start_menu_open
+            if s.start_menu_open {
+                s.quick_settings_open = false
+                s.power_menu_open = false
+                s.palette_open = false
+                s.start_query = ""
+            }
+        }
+        .CloseStartMenu => {
+            s.start_menu_open = false
+            s.start_query = ""
+        }
+        .SetStartQuery { value } => {
+            s.start_query = move value
+        }
+        .ToggleQuickSettings => {
+            s.quick_settings_open = !s.quick_settings_open
+            if s.quick_settings_open {
+                s.start_menu_open = false
+                s.power_menu_open = false
+                s.palette_open = false
+                let _ = cmd_tx.try_send(WorkerCmd.RefreshHw)
+            }
+        }
+        .CloseQuickSettings => {
+            s.quick_settings_open = false
+        }
+        .RefreshHw => {
+            let _ = cmd_tx.try_send(WorkerCmd.RefreshHw)
+        }
+        .AdjustVolume(delta) => {
+            let raw = s.vol_pct + delta
+            let next = if raw < 0 { 0 } else if raw > 100 { 100 } else { raw }
+            s.vol_pct = next
+            s.vol_muted = false
+            let _ = cmd_tx.try_send(WorkerCmd.SetVolume { pct: next })
+        }
+        .ToggleMute => {
+            s.vol_muted = !s.vol_muted
+            let _ = cmd_tx.try_send(WorkerCmd.ToggleMute)
+        }
+        .SelectWifiSsid(ssid) => {
+            s.wifi_selected_ssid = move ssid
+            s.wifi_password = ""
+        }
+        .SetWifiPassword { value } => {
+            s.wifi_password = move value
+        }
+        .ConnectWifi => {
+            if s.wifi_selected_ssid.is_empty() { return }
+            s.toast = "Connecting to ${s.wifi_selected_ssid}..."
+            let _ = cmd_tx.try_send(WorkerCmd.ConnectWifi {
+                ssid: s.wifi_selected_ssid.clone(),
+                password: s.wifi_password.clone(),
+            })
+        }
+        .InstallStoreApp(app_id) => {
+            if !s.store_busy_id.is_empty() {
+                s.toast = "Another installation is already running"
+                return
+            }
+            for item in store_catalog() {
+                if item.id == app_id {
+                    s.store_busy_id = item.id.clone()
+                    s.store_status = "Installing ${item.name}..."
+                    s.toast = "Installing ${item.name}..."
+                    let _ = cmd_tx.try_send(WorkerCmd.InstallStoreApp {
+                        id: item.id.clone(),
+                        name: item.name.clone(),
+                        apt_pkg: item.apt_pkg.clone(),
+                    })
+                    return
+                }
+            }
+        }
+        .OpenWineConfig => {
+            let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: "winecfg" })
+            s.toast = "Opening Wine configuration..."
+        }
+        .OpenWineFolder => {
+            let p = std.path.join(home_dir(), ".stratum-wine")
+            if !(try { std.sys.Fs.exists(p)? } catch { _ => false }) {
+                let _ = try { std.sys.Fs.make_dir_all(p)? } catch { _ => () }
+            }
+            refresh_files(mut s, p)
+            ensure_app_window(mut s, .Files)
+        }
         .SwitchWorkspace(ws) => {
             s.wm.switch_workspace(ws)
             persist_layout_and_ws(mut s)
@@ -509,7 +768,11 @@ pub fn handle_msg(
         }
         .TogglePowerMenu => {
             s.power_menu_open = !s.power_menu_open
-            if s.power_menu_open { s.palette_open = false }
+            if s.power_menu_open {
+                s.palette_open = false
+                s.start_menu_open = false
+                s.quick_settings_open = false
+            }
         }
         .ClosePowerMenu => {
             s.power_menu_open = false
@@ -619,7 +882,13 @@ pub fn handle_msg(
             if is_dir {
                 refresh_files(mut s, full)
             } else {
-                open_file_in_editor(mut s, full)
+                let low = name.lower()
+                if low.ends_with(".exe") || low.ends_with(".msi") {
+                    let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: full })
+                    s.toast = "Launching Windows app: ${name}..."
+                } else {
+                    open_file_in_editor(mut s, full)
+                }
             }
         }
         .FilesUp => {
@@ -729,6 +998,11 @@ pub fn handle_msg(
                 s.confirm_power = .None
             } else if s.power_menu_open {
                 s.power_menu_open = false
+            } else if s.quick_settings_open {
+                s.quick_settings_open = false
+            } else if s.start_menu_open {
+                s.start_menu_open = false
+                s.start_query = ""
             } else if s.palette_open {
                 s.palette_open = false
                 s.palette_query = ""
@@ -773,16 +1047,168 @@ fn execute_shell_command(cwd: str, cmd: str, is_win: bool) -> (str, bool) needs 
     (txt, ok)
 }
 
+fn run_quick(program: str, args: Vec<str>, timeout_ns: u64) -> (str, bool) needs { std.sys.Process } {
+    let out = try {
+        std.sys.Process.run_status(std.sys.Command {
+            program: program.clone(),
+            args: args.clone(),
+            cwd: "",
+            stdout: .Capture,
+            stderr: .MergeStdout,
+            timeout_ns,
+        })?
+    } catch {
+        _ => return ("", false)
+    }
+    let ok = out.status is .Code { code: 0u8 }
+    (out.stdout, ok)
+}
+
+fn parse_wpctl_volume(raw: str) -> (i32, bool) {
+    let muted = raw.contains("MUTED")
+    let trimmed = raw.trim()
+    let parts = trimmed.split(" ")
+    if parts.len() >= 2 {
+        let num = parts[1].trim()
+        let dot = num.split(".")
+        if dot.len() == 2 {
+            let whole = try { std.num.parse_i64(dot[0])? } catch { _ => 0 }
+            let frac_s = dot[1].clone()
+            let frac_2 = if frac_s.len() >= 2 { frac_s[0..2].clone() } else if frac_s.len() == 1 { "${frac_s}0" } else { "00" }
+            let frac = try { std.num.parse_i64(frac_2)? } catch { _ => 0 }
+            let pct = (whole * 100 + frac).to_i32()
+            let clamped = if pct < 0 { 0 } else if pct > 100 { 100 } else { pct }
+            return (clamped, muted)
+        }
+    }
+    (75, muted)
+}
+
+fn query_hw(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
+    if is_win {
+        return WorkerEvent.HwUpdated {
+            vol_pct: 75,
+            muted: false,
+            net_status: "Windows Host",
+            wifi_list: [],
+            wine_ready: true,
+        }
+    }
+    let (v_raw, v_ok) = run_quick("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 3_000_000_000u64)
+    let (vol_pct, muted): (i32, bool) = if v_ok { parse_wpctl_volume(v_raw) } else { (75i32, false) }
+
+    let (w_raw, w_ok) = run_quick("nmcli", ["-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi"], 5_000_000_000u64)
+    let wifi_list: Vec<WifiNet> = []
+    let active_ssid = ""
+    if w_ok {
+        for line in w_raw.split("\n") {
+            let t = line.trim()
+            if t.is_empty() { continue }
+            let cols = t.split(":")
+            if cols.len() >= 3 {
+                let ssid = cols[1].trim()
+                if ssid.is_empty() { continue }
+                let act = cols[0].trim() == "yes"
+                if act { active_ssid = ssid.clone() }
+                if wifi_list.len() < 8 && !wifi_list.any({ n => n.ssid == ssid }) {
+                    wifi_list.push(WifiNet { ssid: ssid.clone(), signal: cols[2].trim().clone(), active: act })
+                }
+            }
+        }
+    }
+    let net_status = if !active_ssid.is_empty() {
+        active_ssid
+    } else {
+        let (c_raw, c_ok) = run_quick("nmcli", ["-t", "-f", "TYPE,STATE", "dev"], 3_000_000_000u64)
+        if c_ok && c_raw.contains("ethernet:connected") { "Wired" } else { "Offline" }
+    }
+
+    let (_, wine_ok) = run_quick("/bin/sh", ["-c", "command -v wine64 >/dev/null 2>&1 || command -v wine >/dev/null 2>&1"], 2_000_000_000u64)
+    WorkerEvent.HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready: wine_ok }
+}
+
+fn file_basename(path: str) -> str {
+    let norm = path.replace("\\", "/")
+    let parts = norm.split("/")
+    if parts.len() > 0 { parts[parts.len() - 1].clone() } else { path }
+}
+
 pub fn run_worker(
     cmd_ch: std.sync.Channel<WorkerCmd>,
     ev_tx: std.sync.Sink<WorkerEvent>,
     is_win: bool,
+    home: str,
 ) needs { std.sys.Process } {
     loop {
         let cmd = try { cmd_ch.recv()? } catch { _ => break }
         match move cmd {
             .Quit => break
             .RefreshSys => ()
+            .RefreshHw => {
+                let _ = ev_tx.try_send(query_hw(is_win))
+            }
+            .SetVolume { pct } => {
+                if !is_win {
+                    let c = if pct < 0 { 0 } else if pct > 100 { 100 } else { pct }
+                    let _ = run_quick("wpctl", ["set-volume", "@DEFAULT_AUDIO_SINK@", "${c}%"], 3_000_000_000u64)
+                }
+                let _ = ev_tx.try_send(query_hw(is_win))
+            }
+            .ToggleMute => {
+                if !is_win {
+                    let _ = run_quick("wpctl", ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"], 3_000_000_000u64)
+                }
+                let _ = ev_tx.try_send(query_hw(is_win))
+            }
+            .ConnectWifi { ssid, password } => {
+                if is_win {
+                    let _ = ev_tx.try_send(WorkerEvent.WifiResult { ok: false, message: "Wi-Fi control runs inside StratumOS Linux" })
+                } else {
+                    let args: Vec<str> = ["dev", "wifi", "connect", ssid.clone()]
+                    if !password.is_empty() {
+                        args.push("password")
+                        args.push(password)
+                    }
+                    let (out, ok) = run_quick("nmcli", args, 25_000_000_000u64)
+                    let msg = if ok { "Connected to ${ssid}" } else { "Wi-Fi failed: ${out.trim()}" }
+                    let _ = ev_tx.try_send(WorkerEvent.WifiResult { ok, message: msg })
+                }
+            }
+            .InstallStoreApp { id, name, apt_pkg } => {
+                if is_win {
+                    let _ = ev_tx.try_send(WorkerEvent.StoreInstallDone {
+                        id,
+                        name,
+                        ok: false,
+                        summary: "Stratum Store installs .deb packages inside StratumOS Linux.",
+                    })
+                } else {
+                    let script = "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${apt_pkg}"
+                    let (out, ok) = run_quick("sudo", ["-n", "sh", "-c", script], 180_000_000_000u64)
+                    let summary = if ok { "Installed ${name}" } else { "Install failed: ${out.trim()}" }
+                    let _ = ev_tx.try_send(WorkerEvent.StoreInstallDone { id, name, ok, summary })
+                }
+            }
+            .LaunchWindowsExe { path } => {
+                let bname = file_basename(path.clone())
+                if is_win {
+                    let (_, ok) = run_quick("cmd.exe", ["/C", "start", "", path], 10_000_000_000u64)
+                    let _ = ev_tx.try_send(WorkerEvent.ExeLaunched { name: bname, ok, detail: if ok { "Launched" } else { "Failed to launch" } })
+                } else {
+                    let wrapper = if path == "winecfg" {
+                        "nohup stratum-wine-run winecfg >/tmp/stratum-wine.log 2>&1 </dev/null &"
+                    } else {
+                        "nohup stratum-wine-run \"$1\" >/tmp/stratum-wine.log 2>&1 </dev/null &"
+                    }
+                    let args: Vec<str> = if path == "winecfg" { ["-c", wrapper] } else { ["-c", wrapper, "_", path] }
+                    let (_, ok) = run_quick("/bin/sh", args, 5_000_000_000u64)
+                    let _ = ev_tx.try_send(WorkerEvent.ExeLaunched {
+                        name: bname,
+                        ok,
+                        detail: if ok { "Launched with Wine" } else { "Wine launcher failed" },
+                    })
+                }
+            }
             .RunCommand { cwd, cmd: line } => {
                 let (output, ok) = execute_shell_command(cwd.clone(), line.clone(), is_win)
                 let _ = ev_tx.try_send(WorkerEvent.CommandDone { cmd: line, output, ok, new_cwd: cwd })

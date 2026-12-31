@@ -30,6 +30,7 @@ pub fn main() -> u8 {
 
         let state = init_state()
         let is_win = (std.sys.Env.var("OS") ?? "").contains("Windows")
+        let home = home_dir()
         let a1 = std.sys.Env.arg(1) ?? ""
         let a2 = std.sys.Env.arg(2) ?? ""
         let want_kiosk = a1 == "--kiosk" || a1 == "--fullscreen" || a2 == "--kiosk" || a2 == "--fullscreen" || (std.sys.Env.var("STRATUM_KIOSK") ?? "") == "1"
@@ -38,7 +39,7 @@ pub fn main() -> u8 {
         let exit_code: u8 = 0u8
         scope {
             let worker = fork {
-                run_worker(cmd_ch, ev_tx, is_win)
+                run_worker(cmd_ch, ev_tx, is_win, home)
             }
 
             provide { ui.WindowHost } {
@@ -49,6 +50,7 @@ pub fn main() -> u8 {
                     state.fonts_loaded = load_stratum_fonts(mut win, resolve_fonts_dir())
                     let scene = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
                     scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .PollWorker })
+                    scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .RefreshHw })
                     if want_kiosk {
                         scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .ToggleFullscreen })
                     }
