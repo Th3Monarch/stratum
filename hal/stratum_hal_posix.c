@@ -1,4 +1,8 @@
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE
+#else
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,7 +11,9 @@
 #include <unistd.h>
 
 #ifdef __APPLE__
+#include <sys/types.h>
 #include <sys/sysctl.h>
+#include <sys/time.h>
 #include <mach/mach.h>
 
 int32_t stratum_hal_cpu_pct(void) { return 0; }
@@ -26,7 +32,9 @@ int64_t stratum_hal_mem_used_mb(void) {
     vm_statistics64_data_t vm;
     if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS) {
         uint64_t pages = (uint64_t)vm.active_count + (uint64_t)vm.wire_count + (uint64_t)vm.compressor_page_count;
-        return (int64_t)((pages * (uint64_t)getpagesize()) / (1024ULL * 1024ULL));
+        long page_sz = sysconf(_SC_PAGESIZE);
+        if (page_sz <= 0) page_sz = 4096;
+        return (int64_t)((pages * (uint64_t)page_sz) / (1024ULL * 1024ULL));
     }
     return 0;
 }
