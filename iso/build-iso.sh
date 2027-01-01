@@ -8,7 +8,7 @@ BINARY="${REPO_ROOT}/dist/stratum"
 WGPU_LIB=""
 FONTS_DIR="${REPO_ROOT}/fonts"
 WALLPAPERS_DIR="${REPO_ROOT}/wallpapers"
-VERSION="0.6.0"
+VERSION="0.7.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -91,7 +91,7 @@ mount --bind /dev/pts "$ROOTFS/dev/pts"
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sysfs "$ROOTFS/sys"
 
-echo "==> [3/7] Installing Linux kernel, labwc, XWayland, PipeWire, Wine/DXVK & Mesa/Vulkan..."
+echo "==> [3/7] Installing Linux kernel, labwc, XWayland, Browser, Screenshot, PipeWire, Wine 32/64 & DXVK..."
 PKGS=(
   linux-image-generic
   live-boot
@@ -106,9 +106,14 @@ PKGS=(
   xwayland
   wl-clipboard
   wlr-randr
+  grim
+  slurp
   xdg-desktop-portal
   xdg-desktop-portal-wlr
   xdg-utils
+  epiphany-browser
+  glib-networking
+  gsettings-desktop-schemas
   bluez
   brightnessctl
   seatd
@@ -119,6 +124,8 @@ PKGS=(
   libspa-0.2-modules
   wine
   wine64
+  wine32:i386
+  libvulkan1:i386
   fonts-dejavu-core
   file
   mesa-vulkan-drivers
@@ -166,11 +173,14 @@ if [[ "$INCLUDE_FIRMWARE" -eq 1 ]]; then
   PKGS+=(linux-firmware)
 fi
 
+chroot "$ROOTFS" dpkg --add-architecture i386
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get update
-if chroot "$ROOTFS" apt-cache show dxvk >/dev/null 2>&1; then
-  echo "    DXVK package available in noble — including dxvk."
-  PKGS+=(dxvk)
-fi
+for dxpkg in dxvk dxvk-wine64-development dxvk-wine32-development:i386 mesa-vulkan-drivers:i386; do
+  if chroot "$ROOTFS" apt-cache show "$dxpkg" >/dev/null 2>&1; then
+    echo "    Including $dxpkg."
+    PKGS+=("$dxpkg")
+  fi
+done
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PKGS[@]}"
 
 echo "==> [4/7] Installing Stratum binary, libwgpu_native.so, fonts, wallpapers, toplevel bridge & overlay..."
@@ -216,7 +226,7 @@ cp -r --no-preserve=ownership "$OVERLAY"/. "$ROOTFS/"
 chown -R root:root "$ROOTFS/etc" "$ROOTFS/usr/local/bin"
 chmod 0755 "$ROOTFS/etc/sudoers.d"
 chmod 0600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
-sed -i "s/0\.6\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+sed -i "s/0\.7\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
 chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
@@ -257,10 +267,16 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   fi
   command -v labwc >/dev/null
   command -v Xwayland >/dev/null
+  command -v grim >/dev/null
+  command -v slurp >/dev/null
+  (command -v epiphany >/dev/null || command -v epiphany-browser >/dev/null)
+  dpkg --print-foreign-architectures | grep -q i386
+  dpkg -s wine32:i386 >/dev/null
   (command -v wine64 >/dev/null || command -v wine >/dev/null)
+  echo "--- stratum-wine-run --status ---"
+  /usr/local/bin/stratum-wine-run --status
   command -v wpctl >/dev/null
   command -v nmcli >/dev/null
-  command -v wine64 >/dev/null
   test -f /etc/NetworkManager/conf.d/10-stratum-managed.conf
   command -v stratum-install >/dev/null
   command -v grub-install >/dev/null

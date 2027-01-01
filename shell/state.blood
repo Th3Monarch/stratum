@@ -233,6 +233,8 @@ pub enum WorkerCmd {
     ScanDesktopApps,
     LaunchDesktopExec { name: str, exec_cmd: str },
     OpenExternalFile { path: str },
+    LaunchBrowser { url: str },
+    TakeScreenshot { mode: str, out_path: str },
     ExtWindowAction { action: str, key: str },
     SetVolume { pct: i32 },
     ToggleMute,
@@ -269,6 +271,8 @@ pub enum WorkerEvent {
     WifiResult { ok: bool, message: str },
     StoreInstallDone { id: str, name: str, ok: bool, summary: str },
     ExeLaunched { name: str, ok: bool, detail: str },
+    WineStatusUpdated { has_wine32: bool, has_wine64: bool, has_dxvk: bool, has_browser: bool },
+    ScreenshotDone { path: str, ok: bool, detail: str, use_host_fallback: bool },
     DisksScanned { disks: Vec<DiskInfo>, parts: Vec<PartInfo>, note: str },
     InstallFinished { ok: bool, summary: str },
 }
@@ -378,6 +382,38 @@ pub enum Msg {
     LaunchStoreApp(str),
     OpenWineConfig,
     OpenWineFolder,
+    RefreshDesktopApps,
+    // Browser
+    LaunchBrowser(str),
+    // Calculator
+    CalcDigit(str),
+    CalcDot,
+    CalcOp(str),
+    CalcEquals,
+    CalcClear,
+    CalcCE,
+    CalcBackspace,
+    CalcNegate,
+    CalcPercent,
+    CalcUnary(str),
+    CalcRecall(str),
+    // Photos (Image Viewer)
+    PhotosOpenFile(str),
+    PhotosOpenFolder(str),
+    PhotosPrev,
+    PhotosNext,
+    PhotosZoomIn,
+    PhotosZoomOut,
+    PhotosZoomReset,
+    PhotosRotateCW,
+    PhotosSetAsWallpaper,
+    // Screenshot
+    ShotCapture(str),
+    ShotRefreshList,
+    ShotOpenLastInPhotos,
+    ShotOpenFolder,
+    HostCaptureExecute(str),
+    HostCaptureResult { path: str, ok: bool },
     // Disk Installer
     RefreshDisks,
     SetInstallMode(str),
@@ -569,9 +605,36 @@ pub struct AppState {
     pub wifi_password: str = "",
     // Wine & Store
     pub wine_ready: bool = false,
+    pub wine32_ready: bool = false,
+    pub wine64_ready: bool = false,
+    pub dxvk_ready: bool = false,
+    pub browser_ready: bool = false,
     pub store_busy_id: str = "",
     pub store_status: str = "",
     pub store_installed: Vec<str> = [],
+    // Calculator
+    pub calc: CalcState = CalcState {},
+    // Photos (Native Image Viewer)
+    pub photo_path: str = "",
+    pub photo_dir: str = "",
+    pub photo_siblings: Vec<str> = [],
+    pub photo_idx: u64 = 0,
+    pub photo_zoom: f32 = 1.0,
+    pub photo_rot: i32 = 0,
+    pub photo_w: u64 = 0,
+    pub photo_h: u64 = 0,
+    pub photo_tex: ui.ImageId = ui.ImageId.none(),
+    pub photo_dirty: bool = false,
+    pub photo_err: str = "",
+    // Screenshot (Native Capture Tool)
+    pub shot_dir: str = "",
+    pub shot_last_path: str = "",
+    pub shot_status: str = "",
+    pub shot_busy: bool = false,
+    pub shot_recent: Vec<str> = [],
+    pub shot_seq: u64 = 1,
+    pub host_shot_pending: str = "",
+    pub host_shot_delay_path: str = "",
     // Disk Installer
     pub inst_mode: str = "erase",
     pub inst_disks: Vec<DiskInfo> = [],
@@ -690,7 +753,9 @@ pub fn record_recent(mut s: AppState, entry: str) needs { std.sys.Fs, std.sys.St
 pub fn scan_desktop_items(home: str) -> Vec<DesktopItem> needs { std.sys.Fs } {
     let items: Vec<DesktopItem> = [
         DesktopItem { key: "app_files", label: "Files", kind: "app", path: "", app_kind: .Some(.Files) },
+        DesktopItem { key: "app_browser", label: "Browser", kind: "browser", path: "", app_kind: .None },
         DesktopItem { key: "app_term", label: "Terminal", kind: "app", path: "", app_kind: .Some(.Terminal) },
+        DesktopItem { key: "app_photos", label: "Photos", kind: "app", path: "", app_kind: .Some(.Photos) },
         DesktopItem { key: "app_store", label: "Store", kind: "app", path: "", app_kind: .Some(.Store) },
         DesktopItem { key: "app_settings", label: "Settings", kind: "app", path: "", app_kind: .Some(.Settings) },
     ]
@@ -778,7 +843,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
     let snap = hal.read_snapshot()
     let (cy, cm, _) = parse_ymd(snap.date_ymd)
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "StratumOS 0.6.0 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "StratumOS 0.7.0 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
     let oobe_sentinel = std.path.join(std.path.join(std.path.join(home, ".config"), "stratum"), "first-boot")
@@ -794,6 +859,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
     let d_items = scan_desktop_items(home)
     let custom_in = cfg.custom_wallpaper_path.clone()
     let tab0 = FileTab { id: 1, title: file_basename(start_dir), dir: start_dir.clone() }
+    let shots_dir = std.path.join(std.path.join(home, "Pictures"), "Screenshots")
     AppState {
         wm: move wms,
         config: move cfg,
@@ -813,9 +879,119 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
         files_entries: move f_entries,
         files_err: f_err,
         editor_lines: [""],
+        shot_dir: shots_dir,
         oobe_open,
         oobe_sentinel_path: oobe_sentinel,
     }
+}
+
+pub fn open_file_in_photos(mut s: AppState, path: str) needs { std.sys.Fs } {
+    let dir = try { std.path.parent(path)? } catch { _ => "" }
+    let sibs: Vec<str> = []
+    let idx: u64 = 0
+    if !dir.is_empty() {
+        let entries = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+        for e in entries {
+            if e.kind is .Dir { continue }
+            if !is_image_file(e.name) { continue }
+            let full = std.path.join(dir, e.name)
+            if full == path { idx = sibs.len() }
+            sibs.push(full)
+        }
+    }
+    if sibs.len() == 0 {
+        sibs.push(path.clone())
+        idx = 0
+    }
+    s.photo_dir = dir
+    s.photo_path = path.clone()
+    s.photo_siblings = move sibs
+    s.photo_idx = idx
+    s.photo_zoom = 1.0
+    s.photo_rot = 0
+    s.photo_err = ""
+    s.photo_dirty = true
+    ensure_app_window(mut s, .Photos)
+}
+
+pub fn photos_open_folder_first(mut s: AppState, dir: str) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    let sibs: Vec<str> = []
+    for e in entries {
+        if e.kind is .Dir { continue }
+        if !is_image_file(e.name) { continue }
+        sibs.push(std.path.join(dir, e.name))
+    }
+    if sibs.len() == 0 {
+        s.photo_dir = dir.clone()
+        s.photo_path = ""
+        s.photo_siblings = []
+        s.photo_idx = 0
+        s.photo_err = "No images found in ${file_basename(dir)}"
+        return
+    }
+    s.photo_dir = dir.clone()
+    s.photo_path = sibs[0].clone()
+    s.photo_siblings = move sibs
+    s.photo_idx = 0
+    s.photo_zoom = 1.0
+    s.photo_rot = 0
+    s.photo_err = ""
+    s.photo_dirty = true
+}
+
+pub fn photos_open_default(mut s: AppState) needs { std.sys.Fs } {
+    let cands: Vec<str> = []
+    if !s.shot_dir.is_empty() { cands.push(s.shot_dir.clone()) }
+    if !s.files_home.is_empty() {
+        cands.push(std.path.join(s.files_home, "Pictures"))
+    }
+    if !s.wallpapers_dir.is_empty() { cands.push(s.wallpapers_dir.clone()) }
+    if !s.files_home.is_empty() {
+        cands.push(std.path.join(s.files_home, "Desktop"))
+    }
+    for d in cands {
+        let entries = try { std.sys.Fs.list(d)? } catch { _ => continue }
+        for e in entries {
+            if e.kind is .Dir { continue }
+            if is_image_file(e.name) {
+                open_file_in_photos(mut s, std.path.join(d, e.name))
+                return
+            }
+        }
+    }
+    s.photo_err = "No images found yet. Open a PNG/JPG from Files or take a Screenshot."
+}
+
+pub fn refresh_screenshot_list(mut s: AppState) needs { std.sys.Fs } {
+    if s.shot_dir.is_empty() { return }
+    let entries = try { std.sys.Fs.list(s.shot_dir)? } catch { _ => {
+        s.shot_recent = []
+        return
+    } }
+    let names: Vec<str> = []
+    for e in entries {
+        if e.kind is .Dir { continue }
+        if is_image_file(e.name) { names.push(e.name.clone()) }
+    }
+    // Sort newest-first alphabetically (timestamps are stratum-YYYY-MM-DD-HHMMSS.png)
+    let i: u64 = 1
+    while i < names.len() {
+        let j = i
+        while j > 0 && names[j - 1] < names[j] {
+            let tmp = names[j - 1].clone()
+            names[j - 1] = names[j].clone()
+            names[j] = tmp
+            j -= 1
+        }
+        i += 1
+    }
+    let out: Vec<str> = []
+    for n in names {
+        if out.len() >= 20 { break }
+        out.push(std.path.join(s.shot_dir, n))
+    }
+    s.shot_recent = move out
 }
 
 pub fn open_file_in_editor(mut s: AppState, path: str) needs { std.sys.Fs } {
@@ -891,6 +1067,10 @@ pub fn save_editor_file(mut s: AppState) needs { std.sys.Fs, std.sys.Stdio } {
 pub fn palette_items(s: AppState) -> Vec<PaletteItem> {
     let q = s.palette_query.trim().lower()
     let all: Vec<PaletteItem> = [
+        PaletteItem { label: "Open Web Browser", detail: "GNOME Web", action: .LaunchProgram("__STRATUM_BROWSER__") },
+        PaletteItem { label: "Open Photos", detail: "Image Viewer", action: .OpenApp(.Photos) },
+        PaletteItem { label: "Open Calculator", detail: "Math", action: .OpenApp(.Calculator) },
+        PaletteItem { label: "Open Screenshot", detail: "Ctrl+Shift+S", action: .OpenApp(.Screenshot) },
         PaletteItem { label: "Open Terminal", detail: "Shell", action: .OpenApp(.Terminal) },
         PaletteItem { label: "Open Files", detail: "Explorer", action: .OpenApp(.Files) },
         PaletteItem { label: "Open Editor", detail: "Text", action: .OpenApp(.Editor) },
@@ -1014,9 +1194,15 @@ fn open_desktop_item(mut s: AppState, key: str, cmd_tx: std.sync.Sink<WorkerCmd>
     for item in s.desktop_items {
         if item.key == key {
             if item.app_kind is .Some(kind) {
+                if kind == .Photos && s.photo_path.is_empty() { photos_open_default(mut s) }
+                if kind == .Screenshot { refresh_screenshot_list(mut s) }
                 ensure_app_window(mut s, kind)
                 record_recent(mut s, wm.app_title(kind))
                 std.Log.info("desktop opened app", [.Str("app", wm.app_title(kind))])
+            } else if item.kind == "browser" {
+                let _ = cmd_tx.try_send(WorkerCmd.LaunchBrowser { url: "" })
+                record_recent(mut s, "Browser")
+                s.toast = "Opening Web Browser..."
             } else if item.kind == "dir" {
                 files_navigate(mut s, item.path.clone(), true)
                 ensure_app_window(mut s, .Files)
@@ -1026,6 +1212,9 @@ fn open_desktop_item(mut s: AppState, key: str, cmd_tx: std.sync.Sink<WorkerCmd>
                 if low.ends_with(".exe") || low.ends_with(".msi") {
                     let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: item.path.clone() })
                     s.toast = "Launching Windows app: ${item.label}..."
+                } else if is_image_file(item.label) {
+                    open_file_in_photos(mut s, item.path.clone())
+                    record_recent(mut s, item.path.clone())
                 } else if is_text_editable_file(item.label) {
                     open_file_in_editor(mut s, item.path.clone())
                     record_recent(mut s, item.path.clone())
@@ -1049,6 +1238,8 @@ fn run_palette_action(
     s.palette_idx = 0
     match move act {
         .OpenApp(kind) => {
+            if kind == .Photos && s.photo_path.is_empty() { photos_open_default(mut s) }
+            if kind == .Screenshot { refresh_screenshot_list(mut s) }
             ensure_app_window(mut s, kind)
             record_recent(mut s, wm.app_title(kind))
             std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
@@ -1092,7 +1283,11 @@ fn run_palette_action(
             std.Log.info("workspace switched", [.Uint("ws", s.wm.active_workspace)])
         }
         .LaunchProgram(prog) => {
-            if hal.launch_program(prog) {
+            if prog == "__STRATUM_BROWSER__" {
+                let _ = cmd_tx.try_send(WorkerCmd.LaunchBrowser { url: "" })
+                record_recent(mut s, "Browser")
+                s.toast = "Opening Web Browser..."
+            } else if hal.launch_program(prog) {
                 s.toast = "Launched ${prog}"
             } else {
                 s.toast = "Failed to launch ${prog}"
@@ -1193,6 +1388,30 @@ pub fn handle_msg(
                     }
                     .ExeLaunched { name, ok, detail } => {
                         s.toast = if ok { "Launched ${name} (Wine/DXVK)" } else { detail }
+                        if ok {
+                            let _ = cmd_tx.try_send(WorkerCmd.ScanDesktopApps)
+                        }
+                    }
+                    .WineStatusUpdated { has_wine32, has_wine64, has_dxvk, has_browser } => {
+                        s.wine32_ready = has_wine32
+                        s.wine64_ready = has_wine64
+                        s.dxvk_ready = has_dxvk
+                        s.browser_ready = has_browser
+                    }
+                    .ScreenshotDone { path, ok, detail, use_host_fallback } => {
+                        if ok {
+                            s.shot_busy = false
+                            s.shot_last_path = path.clone()
+                            s.shot_status = "Saved ${file_basename(path)}"
+                            refresh_screenshot_list(mut s)
+                            push_notification(mut s, "Screenshot", "Saved ${file_basename(path)}")
+                            record_recent(mut s, path)
+                        } else if use_host_fallback {
+                            s.host_shot_pending = path
+                        } else {
+                            s.shot_busy = false
+                            s.shot_status = if detail.is_empty() { "Screenshot cancelled" } else { detail }
+                        }
                     }
                     .DisksScanned { disks, parts, note } => {
                         s.inst_disks = move disks
@@ -1216,6 +1435,8 @@ pub fn handle_msg(
             s.ctx_menu_open = false
             s.snap_menu_win = 0
             s.notif_center_open = false
+            if kind == .Photos && s.photo_path.is_empty() { photos_open_default(mut s) }
+            if kind == .Screenshot { refresh_screenshot_list(mut s) }
             ensure_app_window(mut s, kind)
             record_recent(mut s, wm.app_title(kind))
             std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
@@ -1524,6 +1745,16 @@ pub fn handle_msg(
             s.start_menu_open = false
             let low = entry.lower()
             if entry == "Terminal" { ensure_app_window(mut s, .Terminal) }
+            else if entry == "Browser" { let _ = cmd_tx.try_send(WorkerCmd.LaunchBrowser { url: "" }) }
+            else if entry == "Photos" {
+                if s.photo_path.is_empty() { photos_open_default(mut s) }
+                ensure_app_window(mut s, .Photos)
+            }
+            else if entry == "Calculator" { ensure_app_window(mut s, .Calculator) }
+            else if entry == "Screenshot" {
+                refresh_screenshot_list(mut s)
+                ensure_app_window(mut s, .Screenshot)
+            }
             else if entry == "Files" { ensure_app_window(mut s, .Files) }
             else if entry == "Editor" { ensure_app_window(mut s, .Editor) }
             else if entry == "Monitor" { ensure_app_window(mut s, .Monitor) }
@@ -1535,6 +1766,8 @@ pub fn handle_msg(
                 if is_dir {
                     files_navigate(mut s, entry, true)
                     ensure_app_window(mut s, .Files)
+                } else if is_image_file(entry) {
+                    open_file_in_photos(mut s, entry)
                 } else if is_text_editable_file(entry) {
                     open_file_in_editor(mut s, entry)
                 } else if low.ends_with(".exe") || low.ends_with(".msi") {
@@ -1742,6 +1975,143 @@ pub fn handle_msg(
                 let _ = try { std.sys.Fs.make_dir_all(p)? } catch { _ => () }
             }
             files_navigate(mut s, p, true)
+            ensure_app_window(mut s, .Files)
+        }
+        .RefreshDesktopApps => {
+            let _ = cmd_tx.try_send(WorkerCmd.ScanDesktopApps)
+            let _ = cmd_tx.try_send(WorkerCmd.RefreshHw)
+            s.toast = "Refreshing installed Linux & Wine apps..."
+        }
+        // Browser
+        .LaunchBrowser(url) => {
+            s.start_menu_open = false
+            let _ = cmd_tx.try_send(WorkerCmd.LaunchBrowser { url })
+            record_recent(mut s, "Browser")
+            s.toast = "Opening Web Browser..."
+        }
+        // Calculator
+        .CalcDigit(d) => calc_digit(mut s.calc, d)
+        .CalcDot => calc_dot(mut s.calc)
+        .CalcOp(op) => calc_op(mut s.calc, op)
+        .CalcEquals => calc_equals(mut s.calc)
+        .CalcClear => calc_clear(mut s.calc)
+        .CalcCE => calc_clear_entry(mut s.calc)
+        .CalcBackspace => calc_backspace(mut s.calc)
+        .CalcNegate => calc_negate(mut s.calc)
+        .CalcPercent => calc_percent(mut s.calc)
+        .CalcUnary(op) => calc_unary(mut s.calc, op)
+        .CalcRecall(entry) => calc_recall_history(mut s.calc, entry)
+        // Photos (Image Viewer)
+        .PhotosOpenFile(path) => {
+            s.files_ctx_open = false
+            open_file_in_photos(mut s, path.clone())
+            record_recent(mut s, path)
+        }
+        .PhotosOpenFolder(dir) => {
+            photos_open_folder_first(mut s, dir)
+        }
+        .PhotosPrev => {
+            if s.photo_siblings.len() > 0 {
+                let n = s.photo_siblings.len()
+                s.photo_idx = if s.photo_idx == 0 { n - 1 } else { s.photo_idx - 1 }
+                s.photo_path = s.photo_siblings[s.photo_idx].clone()
+                s.photo_zoom = 1.0
+                s.photo_rot = 0
+                s.photo_err = ""
+                s.photo_dirty = true
+            }
+        }
+        .PhotosNext => {
+            if s.photo_siblings.len() > 0 {
+                let n = s.photo_siblings.len()
+                s.photo_idx = (s.photo_idx + 1) % n
+                s.photo_path = s.photo_siblings[s.photo_idx].clone()
+                s.photo_zoom = 1.0
+                s.photo_rot = 0
+                s.photo_err = ""
+                s.photo_dirty = true
+            }
+        }
+        .PhotosZoomIn => {
+            let z = s.photo_zoom + 0.25
+            s.photo_zoom = if z > 3.0 { 3.0 } else { z }
+        }
+        .PhotosZoomOut => {
+            let z = s.photo_zoom - 0.25
+            s.photo_zoom = if z < 0.25 { 0.25 } else { z }
+        }
+        .PhotosZoomReset => s.photo_zoom = 1.0
+        .PhotosRotateCW => {
+            if !s.photo_path.is_empty() {
+                s.photo_rot = (s.photo_rot + 1) % 4
+                s.photo_dirty = true
+            }
+        }
+        .PhotosSetAsWallpaper => {
+            if !s.photo_path.is_empty() {
+                s.config.wallpaper = "custom"
+                s.config.custom_wallpaper_path = s.photo_path.clone()
+                s.custom_wp_input = s.photo_path.clone()
+                s.wp_dirty = true
+                save_config(s.config_path, s.config)
+                push_notification(mut s, "Photos", "Set ${file_basename(s.photo_path)} as wallpaper")
+            }
+        }
+        // Screenshot
+        .ShotCapture(mode) => {
+            let dir = if s.shot_dir.is_empty() {
+                std.path.join(std.path.join(home_dir(), "Pictures"), "Screenshots")
+            } else {
+                s.shot_dir.clone()
+            }
+            s.shot_dir = dir.clone()
+            let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+            let fname = screenshot_filename(s.sys.date_ymd, s.sys.clock, s.shot_seq)
+            s.shot_seq += 1
+            let out_path = std.path.join(dir, fname)
+            s.shot_busy = true
+            if mode == "delay3" {
+                s.shot_status = "Capturing in 3 seconds..."
+                let is_win = (std.sys.Env.var("OS") ?? "").contains("Windows")
+                if is_win {
+                    s.host_shot_delay_path = out_path
+                } else {
+                    let _ = cmd_tx.try_send(WorkerCmd.TakeScreenshot { mode, out_path })
+                }
+            } else {
+                s.shot_status = if mode == "region" { "Drag to select region..." } else { "Capturing screen..." }
+                let _ = cmd_tx.try_send(WorkerCmd.TakeScreenshot { mode, out_path })
+            }
+        }
+        .HostCaptureExecute(path) => {
+            s.host_shot_pending = move path
+        }
+        .HostCaptureResult { path, ok } => {
+            s.shot_busy = false
+            if ok {
+                s.shot_last_path = path.clone()
+                s.shot_status = "Saved ${file_basename(path)}"
+                refresh_screenshot_list(mut s)
+                push_notification(mut s, "Screenshot", "Saved ${file_basename(path)}")
+                record_recent(mut s, path)
+            } else {
+                s.shot_status = "Host screenshot capture failed"
+            }
+        }
+        .ShotRefreshList => refresh_screenshot_list(mut s)
+        .ShotOpenLastInPhotos => {
+            if !s.shot_last_path.is_empty() {
+                open_file_in_photos(mut s, s.shot_last_path.clone())
+            }
+        }
+        .ShotOpenFolder => {
+            let dir = if s.shot_dir.is_empty() {
+                std.path.join(std.path.join(home_dir(), "Pictures"), "Screenshots")
+            } else {
+                s.shot_dir.clone()
+            }
+            let _ = try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+            files_navigate(mut s, dir, true)
             ensure_app_window(mut s, .Files)
         }
         // Disk Installer
@@ -2046,6 +2416,9 @@ pub fn handle_msg(
                     let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: full.clone() })
                     record_recent(mut s, full)
                     s.toast = "Launching Windows app: ${name}..."
+                } else if is_image_file(name) {
+                    open_file_in_photos(mut s, full.clone())
+                    record_recent(mut s, full)
                 } else if is_text_editable_file(name) {
                     open_file_in_editor(mut s, full.clone())
                     record_recent(mut s, full)
@@ -2463,22 +2836,70 @@ fn parse_brightness_pct(raw: str) -> i32 {
     100
 }
 
+fn scan_desktop_dir_rec(dir: str, rel_prefix: str, depth: u64, mut out: Vec<DesktopApp>) needs { std.sys.Fs } {
+    if depth == 0 || out.len() >= 96 { return }
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => return }
+    for e in entries {
+        if out.len() >= 96 { break }
+        let full = std.path.join(dir, e.name)
+        let rel = if rel_prefix.is_empty() { e.name.clone() } else { "${rel_prefix}/${e.name}" }
+        if e.kind is .Dir {
+            scan_desktop_dir_rec(full, rel, depth - 1, mut out)
+            continue
+        }
+        if !e.name.ends_with(".desktop") { continue }
+        let raw = try { std.sys.Fs.read_text(full)? } catch { _ => continue }
+        if parse_desktop_file(raw, e.name.clone()) is .Some(app) {
+            if is_wine_desktop_exec(app.exec_cmd, rel) {
+                app.category = "Windows (Wine)"
+            }
+            if !out.any({ a => a.name == app.name }) {
+                out.push(move app)
+            }
+        }
+    }
+}
+
+fn scan_wine_lnk_dir_rec(dir: str, depth: u64, mut out: Vec<DesktopApp>) needs { std.sys.Fs } {
+    if depth == 0 || out.len() >= 96 { return }
+    let entries = try { std.sys.Fs.list(dir)? } catch { _ => return }
+    for e in entries {
+        if out.len() >= 96 { break }
+        let full = std.path.join(dir, e.name)
+        if e.kind is .Dir {
+            scan_wine_lnk_dir_rec(full, depth - 1, mut out)
+            continue
+        }
+        if !e.name.lower().ends_with(".lnk") { continue }
+        let stem = e.name[0..e.name.len() - 4].trim().clone()
+        if stem.is_empty() { continue }
+        let low = stem.lower()
+        if low.contains("uninstall") || low.contains("desinstalar") { continue }
+        if !out.any({ a => a.name.lower() == low }) {
+            out.push(DesktopApp {
+                name: stem,
+                exec_cmd: "stratum-wine-run start /unix \"${full}\"",
+                category: "Windows (Wine)",
+                desktop_file: e.name.clone(),
+            })
+        }
+    }
+}
+
 fn scan_desktop_apps_posix(home: str) -> Vec<DesktopApp> needs { std.sys.Fs } {
     let out: Vec<DesktopApp> = []
-    let dirs: Vec<str> = ["/usr/share/applications", std.path.join(std.path.join(std.path.join(home, ".local"), "share"), "applications")]
-    for d in dirs {
-        let entries = try { std.sys.Fs.list(d)? } catch { _ => continue }
-        for e in entries {
-            if !e.name.ends_with(".desktop") { continue }
-            let full = std.path.join(d, e.name)
-            let raw = try { std.sys.Fs.read_text(full)? } catch { _ => continue }
-            if parse_desktop_file(raw, e.name.clone()) is .Some(app) {
-                if !out.any({ a => a.name == app.name }) {
-                    out.push(move app)
-                }
-            }
-            if out.len() >= 64 { break }
-        }
+    scan_desktop_dir_rec("/usr/share/applications", "", 2, mut out)
+    let user_apps = std.path.join(std.path.join(std.path.join(home, ".local"), "share"), "applications")
+    scan_desktop_dir_rec(user_apps, "", 4, mut out)
+    let wine_c = std.path.join(std.path.join(home, ".stratum-wine"), "drive_c")
+    let all_users = std.path.join(std.path.join(std.path.join(std.path.join(wine_c, "ProgramData"), "Microsoft"), "Windows"), "Start Menu")
+    scan_wine_lnk_dir_rec(std.path.join(all_users, "Programs"), 3, mut out)
+    let user_name = file_basename(home)
+    let user_menu = std.path.join(std.path.join(std.path.join(std.path.join(wine_c, "users"), user_name), "Start Menu"), "Programs")
+    scan_wine_lnk_dir_rec(user_menu, 3, mut out)
+    if user_name != "stratum" {
+        let s_menu = std.path.join(std.path.join(std.path.join(std.path.join(wine_c, "users"), "stratum"), "Start Menu"), "Programs")
+        scan_wine_lnk_dir_rec(s_menu, 3, mut out)
     }
     // Simple insertion sort by name
     let i: u64 = 1
@@ -2556,7 +2977,19 @@ fn query_hw(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
 }
 
 fn send_extra_hw(ev_tx: std.sync.Sink<WorkerEvent>, is_win: bool) needs { std.sys.Process } {
-    if is_win { return }
+    if is_win {
+        let _ = ev_tx.try_send(WorkerEvent.WineStatusUpdated { has_wine32: true, has_wine64: true, has_dxvk: true, has_browser: true })
+        return
+    }
+    let (ws_raw, ws_ok) = run_quick("stratum-wine-run", ["--status"], 2_000_000_000u64)
+    let (has_w32, has_w64, has_dx) = if ws_ok { parse_wine_status_line(ws_raw) } else { (false, false, false) }
+    let (_, br_ok) = run_quick("/bin/sh", ["-c", "command -v epiphany >/dev/null 2>&1 || command -v epiphany-browser >/dev/null 2>&1"], 1_500_000_000u64)
+    let _ = ev_tx.try_send(WorkerEvent.WineStatusUpdated {
+        has_wine32: has_w32,
+        has_wine64: has_w64,
+        has_dxvk: has_dx,
+        has_browser: br_ok,
+    })
     let (s_raw, s_ok) = run_quick("wpctl", ["status"], 3_000_000_000u64)
     if s_ok {
         let _ = ev_tx.try_send(WorkerEvent.AudioSinksUpdated { sinks: parse_wpctl_sinks(s_raw) })
@@ -2621,6 +3054,50 @@ pub fn run_worker(
                     let _ = run_quick("cmd.exe", ["/C", "start", "", path], 5_000_000_000u64)
                 } else {
                     let _ = run_quick("/bin/sh", ["-c", "nohup xdg-open \"$1\" >/dev/null 2>&1 </dev/null &", "_", path], 3_000_000_000u64)
+                }
+            }
+            .LaunchBrowser { url } => {
+                let target = if url.trim().is_empty() { "https://duckduckgo.com" } else { url.trim().clone() }
+                if is_win {
+                    let _ = run_quick("cmd.exe", ["/C", "start", "", target], 5_000_000_000u64)
+                } else {
+                    let script = "if command -v epiphany >/dev/null 2>&1; then nohup epiphany \"$1\" >/dev/null 2>&1 </dev/null & elif command -v epiphany-browser >/dev/null 2>&1; then nohup epiphany-browser \"$1\" >/dev/null 2>&1 </dev/null & else nohup xdg-open \"$1\" >/dev/null 2>&1 </dev/null & fi"
+                    let _ = run_quick("/bin/sh", ["-c", script, "_", target], 3_000_000_000u64)
+                }
+            }
+            .TakeScreenshot { mode, out_path } => {
+                let pdir = try { std.path.parent(out_path)? } catch { _ => "" }
+                if !pdir.is_empty() {
+                    let _ = try { std.sys.Fs.make_dir_all(pdir)? } catch { _ => () }
+                }
+                if is_win {
+                    let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: false, detail: "", use_host_fallback: true })
+                } else if mode == "region" {
+                    let script = "if ! command -v grim >/dev/null 2>&1 || ! command -v slurp >/dev/null 2>&1; then echo NO_TOOL; exit 2; fi; g=$(slurp 2>/dev/null) || exit 1; [ -n \"$$g\" ] || exit 1; grim -g \"$$g\" \"$1\""
+                    let (out, ok) = run_quick("/bin/sh", ["-c", script, "_", out_path.clone()], 60_000_000_000u64)
+                    if ok {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: true, detail: "Region saved", use_host_fallback: false })
+                    } else if out.contains("NO_TOOL") {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: false, detail: "", use_host_fallback: true })
+                    } else {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: false, detail: "Region capture cancelled", use_host_fallback: false })
+                    }
+                } else if mode == "delay3" {
+                    let script = "if ! command -v grim >/dev/null 2>&1; then echo NO_TOOL; exit 2; fi; sleep 3 && grim \"$1\""
+                    let (out, ok) = run_quick("/bin/sh", ["-c", script, "_", out_path.clone()], 15_000_000_000u64)
+                    if ok {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: true, detail: "Saved", use_host_fallback: false })
+                    } else {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: false, detail: out, use_host_fallback: true })
+                    }
+                } else {
+                    let script = "if ! command -v grim >/dev/null 2>&1; then echo NO_TOOL; exit 2; fi; grim \"$1\""
+                    let (out, ok) = run_quick("/bin/sh", ["-c", script, "_", out_path.clone()], 10_000_000_000u64)
+                    if ok {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: true, detail: "Saved", use_host_fallback: false })
+                    } else {
+                        let _ = ev_tx.try_send(WorkerEvent.ScreenshotDone { path: out_path, ok: false, detail: out, use_host_fallback: true })
+                    }
                 }
             }
             .RefreshExtWindows => {

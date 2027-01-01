@@ -134,6 +134,46 @@ pub fn main() -> u8 {
                                     }
                                 }
                             }
+                            if s.photo_dirty {
+                                s.photo_dirty = false
+                                if !s.photo_tex.is_none() {
+                                    let _ = ui.WindowHost.release_image(host_id, s.photo_tex.raw.to_u64())
+                                    s.photo_tex = ui.ImageId.none()
+                                }
+                                s.photo_w = 0
+                                s.photo_h = 0
+                                if !s.photo_path.is_empty() {
+                                    if decode_image_rgba(s.photo_path, 1600u64, s.photo_rot) is .Some(img) {
+                                        let raw = ui.WindowHost.image(host_id, 0u64, img.pixels.view_of(), img.w, img.h).to_u32()
+                                        if raw != 0u32 {
+                                            s.photo_tex = ui.ImageId { raw }
+                                            s.photo_w = img.w
+                                            s.photo_h = img.h
+                                            s.photo_err = ""
+                                        } else {
+                                            s.photo_err = "GPU texture upload failed"
+                                        }
+                                    } else {
+                                        s.photo_err = "Could not decode image: ${file_basename(s.photo_path)}"
+                                    }
+                                }
+                            }
+                            if !s.host_shot_delay_path.is_empty() {
+                                let dp = s.host_shot_delay_path.clone()
+                                s.host_shot_delay_path = ""
+                                cmds.after(std.time.millis(3000), .HostCaptureExecute(dp))
+                            }
+                            if !s.host_shot_pending.is_empty() && host_id != 0u64 {
+                                let sp = s.host_shot_pending.clone()
+                                s.host_shot_pending = ""
+                                let pdir = try { std.path.parent(sp)? } catch { _ => "" }
+                                if !pdir.is_empty() {
+                                    let _ = try { std.sys.Fs.make_dir_all(pdir)? } catch { _ => () }
+                                }
+                                let pbytes = std.bytes.of_str(sp)
+                                let raw = ui.WindowHost.screenshot(host_id, pbytes.view_of())
+                                handle_msg(mut s, .HostCaptureResult { path: sp, ok: raw != 0u64 }, cmd_tx, ev_ch)
+                            }
                             if s.fullscreen_toggle_requested {
                                 s.fullscreen_toggle_requested = false
                                 s.fullscreen = !s.fullscreen
@@ -151,6 +191,9 @@ pub fn main() -> u8 {
                     )
                     if !state.wp_tex.is_none() {
                         win.release_image(state.wp_tex)
+                    }
+                    if !state.photo_tex.is_none() {
+                        win.release_image(state.photo_tex)
                     }
                     win.close()
                 }

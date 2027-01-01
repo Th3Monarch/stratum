@@ -107,19 +107,31 @@ fn draw_taskbar_center_cluster(s: AppState, p: ThemePalette, mut v: ui.View<Msg>
         v.rect("tb_csep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep_st })
         draw_taskbar_app_btn(s, .Terminal, "term", p, mut v)
         draw_taskbar_app_btn(s, .Files, "files", p, mut v)
+        v.row("tb_br", ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.hover), radius: 6.0 }) }) { mut v =>
+            v.on_click(.LaunchBrowser(""))
+            v.describe_click_label("Web Browser")
+            icon_browser("tb_br_ic", 19.0, p.ink_sub, mut v)
+        }
         draw_taskbar_app_btn(s, .Editor, "ed", p, mut v)
         draw_taskbar_app_btn(s, .Monitor, "mon", p, mut v)
         draw_taskbar_app_btn(s, .Store, "store", p, mut v)
         draw_taskbar_app_btn(s, .Settings, "set", p, mut v)
         let inst_open = false
+        let photo_open = false
+        let calc_open = false
+        let shot_open = false
         for id in s.wm.workspace_windows(s.wm.active_workspace) {
-            if s.wm.window_by_id(id) is .Some(w) && w.kind == .Installer {
-                inst_open = true
+            if s.wm.window_by_id(id) is .Some(w) {
+                if w.kind == .Installer { inst_open = true }
+                else if w.kind == .Photos { photo_open = true }
+                else if w.kind == .Calculator { calc_open = true }
+                else if w.kind == .Screenshot { shot_open = true }
             }
         }
-        if inst_open {
-            draw_taskbar_app_btn(s, .Installer, "inst", p, mut v)
-        }
+        if photo_open { draw_taskbar_app_btn(s, .Photos, "pho", p, mut v) }
+        if calc_open { draw_taskbar_app_btn(s, .Calculator, "clc", p, mut v) }
+        if shot_open { draw_taskbar_app_btn(s, .Screenshot, "sht", p, mut v) }
+        if inst_open { draw_taskbar_app_btn(s, .Installer, "inst", p, mut v) }
         if s.ext_windows.len() > 0 {
             v.rect("tb_esep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep_st })
             let ecap = if s.ext_windows.len() > 6 { 6 } else { s.ext_windows.len() }
@@ -657,6 +669,8 @@ fn draw_files_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                                                 }
                                                 if e.is_dir {
                                                     icon_folder("fgi_${ix}", 24.0, p.accent, p.accent, mut v)
+                                                } else if is_image_file(e.name) {
+                                                    icon_photos("fgi_${ix}", 22.0, p.accent, mut v)
                                                 } else {
                                                     icon_editor("fgi_${ix}", 22.0, p.ink_sub, mut v)
                                                 }
@@ -678,8 +692,9 @@ fn draw_files_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                                 let is_sel = s.files_selected == e.name
                                 let low = e.name.lower()
                                 let is_exe = !e.is_dir && (low.ends_with(".exe") || low.ends_with(".msi"))
-                                let tag_lbl = if e.is_dir { "DIR " } else if is_exe { "EXE " } else { "FILE" }
-                                let tag_st = if e.is_dir || is_exe { dir_tag } else { file_tag }
+                                let is_img = !e.is_dir && is_image_file(e.name)
+                                let tag_lbl = if e.is_dir { "DIR " } else if is_exe { "EXE " } else if is_img { "IMG " } else { "FILE" }
+                                let tag_st = if e.is_dir || is_exe || is_img { dir_tag } else { file_tag }
                                 let row_st = v.style(ui.Style {
                                     bg: .Some(if is_sel { p.accent_soft } else { ui.Color.clear() }),
                                     hover_bg: .Some(p.hover),
@@ -697,6 +712,8 @@ fn draw_files_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                                     }
                                     if e.is_dir {
                                         icon_folder("fei_${i}", 14.0, p.accent, p.accent, mut v)
+                                    } else if is_img {
+                                        icon_photos("fei_${i}", 13.0, p.accent, mut v)
                                     } else {
                                         icon_editor("fei_${i}", 13.0, if is_exe { p.accent } else { p.ink_muted }, mut v)
                                     }
@@ -786,6 +803,12 @@ fn draw_files_context_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
             v.row("fctx_op", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
                 v.on_click(.FilesEnter(name.clone()))
                 v.text("fctx_opt", "Open", lbl_t)
+            }
+            if is_image_file(name) {
+                v.row("fctx_ph", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                    v.on_click(.PhotosOpenFile(std.path.join(s.files_dir, name.clone())))
+                    v.text("fctx_pht", "Open in Photos", lbl_t)
+                }
             }
             v.row("fctx_ed", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
                 v.on_click(.FilesEditAsText(name.clone()))
@@ -1118,7 +1141,7 @@ fn draw_settings_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.6.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.7.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine 32/64 + DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
                 v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
@@ -1196,9 +1219,12 @@ fn draw_settings_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                 }
             }
             v.col("set_wine", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
-                v.text("set_wine_t", "Windows Compatibility (Wine + DXVK)", title_t)
-                let w_lbl = if s.wine_ready { "Wine runtime detected — click any .exe/.msi in Files to run" } else { "Wine not found on PATH" }
-                v.text("set_wine_st", w_lbl, sub_t)
+                v.text("set_wine_t", "Windows Compatibility (Wine 32/64 + DXVK)", title_t)
+                let w64_lbl = if s.wine64_ready || s.wine_ready { "Wine64: Ready" } else { "Wine64: Missing" }
+                let w32_lbl = if s.wine32_ready { "Wine32 (i386): Ready" } else { "Wine32: Optional" }
+                let dx_lbl = if s.dxvk_ready { "DXVK: Ready" } else { "DXVK: Fallback" }
+                v.text("set_wine_st", "${w64_lbl}   |   ${w32_lbl}   |   ${dx_lbl}", mono_t)
+                v.text("set_wine_hint", "Double-click any .exe or .msi in Files. Installed Windows apps appear in Start Menu.", sub_t)
                 v.row("set_wine_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_wcfg", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.OpenWineConfig)
@@ -1206,7 +1232,26 @@ fn draw_settings_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                     }
                     v.row("set_wdir", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.OpenWineFolder)
-                        v.text("set_wdir_t", "Open ~/.stratum-wine", btn_t)
+                        v.text("set_wdir_t", "Open Wine C:", btn_t)
+                    }
+                    v.row("set_wref", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.RefreshDesktopApps)
+                        v.text("set_wref_t", "Refresh Apps", btn_t)
+                    }
+                }
+                let shown_w: u64 = 0
+                for wi in 0..s.desktop_apps.len() {
+                    if shown_w >= 6 { break }
+                    let wa = s.desktop_apps[wi]
+                    if wa.category == "Windows (Wine)" {
+                        v.row("set_wa_${wi}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: v.style(ui.Style { bg: .Some(p.canvas), hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(10.0, 5.0) }) }) { mut v =>
+                            v.on_click(.LaunchDesktopApp(wi))
+                            icon_wine("set_wai_${wi}", 13.0, p.accent, mut v)
+                            v.text("set_wat_${wi}", wa.name, btn_t)
+                            v.space()
+                            v.text("set_wal_${wi}", "Launch", mono_t)
+                        }
+                        shown_w += 1
                     }
                 }
             }
@@ -1490,6 +1535,9 @@ fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, p: ThemePalette,
                 .Store => draw_store_body(s, p, mut v),
                 .Settings => draw_settings_body(s, p, mut v),
                 .Installer => draw_installer_body(s, p, mut v),
+                .Photos => draw_photos_body(s, w, p, mut v),
+                .Calculator => draw_calculator_body(s, p, mut v),
+                .Screenshot => draw_screenshot_body(s, p, mut v),
             }
         }
         if snap_open {
@@ -1636,8 +1684,12 @@ fn draw_desktop_icons(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                         v.row("dib_${i}", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: badge_st }) { mut v =>
                             if item.app_kind is .Some(ak) {
                                 icon_app(ak, "dii_${i}", 22.0, p.desktop_icon_ink, mut v)
+                            } else if item.kind == "browser" {
+                                icon_browser("dii_${i}", 22.0, p.desktop_icon_ink, mut v)
                             } else if item.kind == "dir" {
                                 icon_folder("dii_${i}", 22.0, p.desktop_icon_ink, p.accent, mut v)
+                            } else if is_image_file(item.label) {
+                                icon_photos("dii_${i}", 20.0, p.desktop_icon_ink, mut v)
                             } else {
                                 icon_editor("dii_${i}", 20.0, p.desktop_icon_ink, mut v)
                             }
@@ -2048,6 +2100,28 @@ fn draw_start_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                             v.text("sm_at_set", "Settings", lbl_t)
                         }
                     }
+                    v.row("sm_r3", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        v.col("sm_a_br", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                            v.on_click(.LaunchBrowser(""))
+                            icon_browser("smi_br", 19.0, p.accent, mut v)
+                            v.text("sm_at_br", "Browser", lbl_t)
+                        }
+                        v.col("sm_a_pho", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                            v.on_click(.OpenApp(.Photos))
+                            icon_photos("smi_pho", 19.0, p.accent, mut v)
+                            v.text("sm_at_pho", "Photos", lbl_t)
+                        }
+                        v.col("sm_a_clc", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                            v.on_click(.OpenApp(.Calculator))
+                            icon_calculator("smi_clc", 19.0, p.accent, mut v)
+                            v.text("sm_at_clc", "Calculator", lbl_t)
+                        }
+                        v.col("sm_a_sht", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                            v.on_click(.OpenApp(.Screenshot))
+                            icon_screenshot("smi_sht", 19.0, p.accent, mut v)
+                            v.text("sm_at_sht", "Screenshot", lbl_t)
+                        }
+                    }
                 }
                 v.text("sm_rec_hdr", "RECOMMENDED", sub_t)
                 if s.config.recent_items.len() == 0 {
@@ -2069,7 +2143,16 @@ fn draw_start_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
             } else {
                 v.scroll("sm_all_scr", ui.Box { w: .Fill, h: .Fixed(220.0) }) { mut v =>
                     v.col("sm_all_col", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        let natives: Vec<wm.AppKind> = [.Terminal, .Files, .Editor, .Monitor, .Store, .Settings, .Installer]
+                        let natives: Vec<wm.AppKind> = [.Terminal, .Files, .Photos, .Calculator, .Screenshot, .Editor, .Monitor, .Store, .Settings, .Installer]
+                        if q.is_empty() || "browser web epiphany".contains(q) {
+                            v.row("sm_na_br", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                                v.on_click(.LaunchBrowser(""))
+                                icon_browser("sm_nai_br", 14.0, p.accent, mut v)
+                                v.text("sm_nat_br", "Web Browser", lbl_t)
+                                v.space()
+                                v.text("sm_nac_br", "GNOME Web", acc_t)
+                            }
+                        }
                         for ni in 0..natives.len() {
                             let ak = natives[ni]
                             let nm = wm.app_title(ak)
@@ -2086,12 +2169,17 @@ fn draw_start_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
                         for di in 0..s.desktop_apps.len() {
                             let da = s.desktop_apps[di]
                             if q.is_empty() || da.name.lower().contains(q) || da.category.lower().contains(q) {
+                                let is_wine = da.category == "Windows (Wine)"
                                 v.row("sm_da_${di}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: row_st }) { mut v =>
                                     v.on_click(.LaunchDesktopApp(di))
-                                    icon_ext_window("sm_dai_${di}", 14.0, p.ink_sub, mut v)
+                                    if is_wine {
+                                        icon_wine("sm_dai_${di}", 14.0, p.accent, mut v)
+                                    } else {
+                                        icon_ext_window("sm_dai_${di}", 14.0, p.ink_sub, mut v)
+                                    }
                                     v.text("sm_dat_${di}", da.name, lbl_t)
                                     v.space()
-                                    v.text("sm_dac_${di}", da.category, sub_t)
+                                    v.text("sm_dac_${di}", if is_wine { "Wine" } else { da.category }, if is_wine { acc_t } else { sub_t })
                                 }
                             }
                         }
@@ -2118,7 +2206,7 @@ fn draw_start_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.6.0", sub_t)
+                v.text("sm_ver", "StratumOS 0.7.0", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -2706,6 +2794,298 @@ fn draw_lock_screen(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     }
 }
 
+fn draw_calc_btn(key: str, label: str, move msg: Msg, bg: ui.Color, hov: ui.Color, ink: ui.Color, f: bool, p: ThemePalette, mut v: ui.View<Msg>) {
+    let st = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: .Some(hov),
+        radius: 8.0,
+        border_w: 0.5,
+        border: .Some(p.border),
+    })
+    let tx = v.style(ui.Style {
+        color: .Some(ink),
+        font: ui_font(f, 15.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD),
+        text_trim: .Cap,
+    })
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.text("${key}_t", label, tx)
+    }
+}
+
+fn draw_calculator_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let expr_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 12.0, false), text_align: .Some(.Right) })
+    let disp_t = v.style(ui.Style {
+        color: .Some(if s.calc.error { p.err } else { p.ink }),
+        font: mono_font(f, if s.calc.display.len() > 14 { 20.0 } else { 30.0 }, true),
+        text_align: .Some(.Right),
+    })
+    let disp_box = v.style(ui.Style {
+        bg: .Some(p.canvas),
+        radius: 10.0,
+        border_w: 0.6,
+        border: .Some(p.border),
+        pad: ui.Insets.xy(14.0, 12.0),
+    })
+    let hist_st = v.style(ui.Style {
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
+        radius: 6.0,
+        border_w: 0.4,
+        border: .Some(p.border),
+        pad: ui.Insets.xy(8.0, 4.0),
+    })
+    let hist_t = v.style(ui.Style { color: .Some(p.ink_sub), font: mono_font(f, 10.5, false), text_trim: .Cap })
+    let num_bg = p.surface
+    let fn_bg = p.bar
+    let eq_ink = ui.Color.from_rgb(0x0A0A0D, 1.0)
+
+    v.col("calc_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.col("calc_disp", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .End, style: disp_box }) { mut v =>
+            v.text("calc_expr", if s.calc.expr.is_empty() { " " } else { s.calc.expr }, expr_t)
+            v.text("calc_val", s.calc.display, disp_t)
+        }
+        if s.calc.history.len() > 0 {
+            v.row("calc_hist", ui.Box { w: .Fill, h: .Fixed(26.0), gap: 6.0, align: .Center }) { mut v =>
+                let cap = if s.calc.history.len() > 3 { 3 } else { s.calc.history.len() }
+                for hi in 0..cap {
+                    let h = s.calc.history[hi]
+                    v.row("ch_${hi}", ui.Box { w: .Hug, h: .Hug, style: hist_st }) { mut v =>
+                        v.on_click(.CalcRecall(h.clone()))
+                        v.text("cht_${hi}", short_error_line(h, 20), hist_t)
+                    }
+                }
+            }
+        }
+        v.col("calc_pad", ui.Box { w: .Fill, h: .Fill, gap: 6.0, justify: .End }) { mut v =>
+            v.row("cp_r0", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_pct", "%", .CalcPercent, fn_bg, p.hover, p.ink_sub, f, p, mut v)
+                draw_calc_btn("cb_sq", "x²", .CalcUnary("sq"), fn_bg, p.hover, p.ink_sub, f, p, mut v)
+                draw_calc_btn("cb_rt", "√x", .CalcUnary("sqrt"), fn_bg, p.hover, p.ink_sub, f, p, mut v)
+                draw_calc_btn("cb_iv", "1/x", .CalcUnary("inv"), fn_bg, p.hover, p.ink_sub, f, p, mut v)
+            }
+            v.row("cp_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_ce", "CE", .CalcCE, fn_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_c", "C", .CalcClear, fn_bg, p.hover, p.err, f, p, mut v)
+                draw_calc_btn("cb_bs", "⌫", .CalcBackspace, fn_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_div", "÷", .CalcOp("/"), fn_bg, p.hover, p.accent, f, p, mut v)
+            }
+            v.row("cp_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_7", "7", .CalcDigit("7"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_8", "8", .CalcDigit("8"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_9", "9", .CalcDigit("9"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_mul", "×", .CalcOp("*"), fn_bg, p.hover, p.accent, f, p, mut v)
+            }
+            v.row("cp_r3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_4", "4", .CalcDigit("4"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_5", "5", .CalcDigit("5"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_6", "6", .CalcDigit("6"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_sub", "−", .CalcOp("-"), fn_bg, p.hover, p.accent, f, p, mut v)
+            }
+            v.row("cp_r4", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_1", "1", .CalcDigit("1"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_2", "2", .CalcDigit("2"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_3", "3", .CalcDigit("3"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_add", "+", .CalcOp("+"), fn_bg, p.hover, p.accent, f, p, mut v)
+            }
+            v.row("cp_r5", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                draw_calc_btn("cb_neg", "±", .CalcNegate, num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_0", "0", .CalcDigit("0"), num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_dot", ".", .CalcDot, num_bg, p.hover, p.ink, f, p, mut v)
+                draw_calc_btn("cb_eq", "=", .CalcEquals, p.accent, p.accent, eq_ink, f, p, mut v)
+            }
+        }
+    }
+}
+
+fn draw_photos_body(s: AppState, w: wm.Window, p: ThemePalette, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let bar_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(10.0, 6.0) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let btn_st = v.style(ui.Style { bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 5.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(8.0, 4.0) })
+    let btn_acc = v.style(ui.Style { bg: .Some(p.accent_soft), hover_bg: .Some(p.active), radius: 5.0, border_w: 0.6, border: .Some(p.border_focus), pad: ui.Insets.xy(8.0, 4.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let acc_t = v.style(ui.Style { color: .Some(p.accent), font: ui_font(f, 11.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD), text_trim: .Cap })
+    let meta_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false), text_trim: .Cap })
+    let view_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x09090B, 1.0)), clip_children: true })
+
+    v.col("pho_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("pho_bar", ui.Box { w: .Fill, h: .Fixed(38.0), gap: 6.0, align: .Center, style: bar_st }) { mut v =>
+            v.row("pho_prev", ui.Box { w: .Fixed(26.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosPrev)
+                icon_chevron_left("pho_pi", 11.0, p.ink_sub, mut v)
+            }
+            v.row("pho_next", ui.Box { w: .Fixed(26.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosNext)
+                icon_chevron_right("pho_ni", 11.0, p.ink_sub, mut v)
+            }
+            let title = if s.photo_path.is_empty() { "No image loaded" } else { short_error_line(file_basename(s.photo_path), 28) }
+            v.text("pho_name", title, btn_t)
+            if s.photo_w > 0 && s.photo_h > 0 {
+                v.text("pho_dim", "${s.photo_w}×${s.photo_h}", meta_t)
+            }
+            if s.photo_siblings.len() > 1 {
+                v.text("pho_cnt", "${s.photo_idx + 1}/${s.photo_siblings.len()}", meta_t)
+            }
+            v.space()
+            v.row("pho_zo", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosZoomOut)
+                v.text("pho_zot", "−", btn_t)
+            }
+            v.row("pho_zr", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosZoomReset)
+                let zpct = (s.photo_zoom * 100.0).to_i32()
+                v.text("pho_zrt", "${zpct}%", meta_t)
+            }
+            v.row("pho_zi", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosZoomIn)
+                v.text("pho_zit", "+", btn_t)
+            }
+            v.row("pho_rot", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: btn_st }) { mut v =>
+                v.on_click(.PhotosRotateCW)
+                v.text("pho_rott", "Rotate 90°", btn_t)
+            }
+            if !s.photo_path.is_empty() {
+                v.row("pho_wp", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: btn_acc }) { mut v =>
+                    v.on_click(.PhotosSetAsWallpaper)
+                    v.text("pho_wpt", "Set Wallpaper", acc_t)
+                }
+            }
+        }
+        v.rect("pho_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.col("pho_view", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: view_st }) { mut v =>
+            if !s.photo_tex.is_none() && s.photo_w > 0 && s.photo_h > 0 {
+                let avail_w = if w.maximized { s.stage_w - 40.0 } else { if w.float_rect.w > 320.0 { w.float_rect.w - 36.0 } else { 640.0 } }
+                let avail_h = if w.maximized { s.stage_h - 140.0 } else { if w.float_rect.h > 260.0 { w.float_rect.h - 130.0 } else { 380.0 } }
+                let max_w = if avail_w > 220.0 { avail_w } else { 220.0 }
+                let max_h = if avail_h > 140.0 { avail_h } else { 140.0 }
+                let iw = s.photo_w.to_f32()
+                let ih = s.photo_h.to_f32()
+                let sx = max_w / iw
+                let sy = max_h / ih
+                let base_scale = if sx < sy { sx } else { sy }
+                let disp_w = iw * base_scale * s.photo_zoom
+                let disp_h = ih * base_scale * s.photo_zoom
+                v.image("pho_img", ui.Size { w: disp_w, h: disp_h }, s.photo_tex)
+            } else {
+                v.col("pho_empty", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    icon_photos("pho_ei", 42.0, p.ink_muted, mut v)
+                    v.text("pho_et", if s.photo_err.is_empty() { "Select an image to view" } else { s.photo_err }, btn_t)
+                    if !s.wallpapers_dir.is_empty() {
+                        v.row("pho_owp", ui.Box { w: .Hug, h: .Hug, style: btn_acc }) { mut v =>
+                            v.on_click(.PhotosOpenFolder(s.wallpapers_dir.clone()))
+                            v.text("pho_owpt", "Browse Wallpapers", acc_t)
+                        }
+                    }
+                }
+            }
+        }
+        v.rect("pho_s2", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+        v.row("pho_foot", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 6.0, align: .Center, style: bar_st }) { mut v =>
+            v.text("pho_sl", "Sources:", meta_t)
+            if !s.files_home.is_empty() {
+                v.row("pho_spic", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                    v.on_click(.PhotosOpenFolder(std.path.join(s.files_home, "Pictures")))
+                    v.text("pho_spict", "Pictures", btn_t)
+                }
+            }
+            if !s.shot_dir.is_empty() {
+                v.row("pho_ssht", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                    v.on_click(.PhotosOpenFolder(s.shot_dir.clone()))
+                    v.text("pho_sshtt", "Screenshots", btn_t)
+                }
+            }
+            if !s.wallpapers_dir.is_empty() {
+                v.row("pho_swp", ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, style: btn_st }) { mut v =>
+                    v.on_click(.PhotosOpenFolder(s.wallpapers_dir.clone()))
+                    v.text("pho_swpt", "Wallpapers", btn_t)
+                }
+            }
+        }
+    }
+}
+
+fn draw_screenshot_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
+    let f = s.fonts_loaded
+    let bar_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(12.0, 10.0) })
+    let card_st = v.style(ui.Style { bg: .Some(p.surface), radius: 8.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.all(12.0) })
+    let btn_st = v.style(ui.Style { bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 6.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(11.0, 7.0) })
+    let btn_acc = v.style(ui.Style { bg: .Some(p.accent_soft), hover_bg: .Some(p.active), radius: 6.0, border_w: 0.7, border: .Some(p.border_focus), pad: ui.Insets.xy(12.0, 7.0) })
+    let row_st = v.style(ui.Style { bg: .Some(p.canvas), hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let acc_t = v.style(ui.Style { color: .Some(p.accent), font: ui_font(f, 11.5, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
+
+    v.col("sht_root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.col("sht_hdr", ui.Box { w: .Fill, gap: 8.0, style: bar_st }) { mut v =>
+            v.row("sht_tr", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                icon_screenshot("sht_ic", 18.0, p.accent, mut v)
+                v.text("sht_title", "Screenshot Capture", title_t)
+                v.space()
+                v.text("sht_hk", "Ctrl+Shift+S", sub_t)
+            }
+            v.row("sht_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.row("sht_full", ui.Box { w: .Hug, h: .Hug, style: btn_acc }) { mut v =>
+                    v.on_click(.ShotCapture("full"))
+                    v.text("sht_fullt", if s.shot_busy { "Working..." } else { "Full Screen" }, acc_t)
+                }
+                v.row("sht_d3", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                    v.on_click(.ShotCapture("delay3"))
+                    v.text("sht_d3t", "3s Delay", lbl_t)
+                }
+                v.row("sht_reg", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                    v.on_click(.ShotCapture("region"))
+                    v.text("sht_regt", "Select Region", lbl_t)
+                }
+                v.space()
+                v.row("sht_fld", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                    v.on_click(.ShotOpenFolder)
+                    v.text("sht_fldt", "Open Folder", lbl_t)
+                }
+            }
+        }
+        v.row("sht_stat", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: card_st }) { mut v =>
+            let st_msg = if s.shot_status.is_empty() { "Saves PNGs to ~/Pictures/Screenshots" } else { s.shot_status }
+            v.text("sht_stt", st_msg, lbl_t)
+            v.space()
+            if !s.shot_last_path.is_empty() {
+                v.row("sht_vw", ui.Box { w: .Hug, h: .Hug, style: btn_acc }) { mut v =>
+                    v.on_click(.ShotOpenLastInPhotos)
+                    v.text("sht_vwt", "View in Photos", acc_t)
+                }
+            }
+        }
+        v.row("sht_rh", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("sht_rt", "RECENT CAPTURES", sub_t)
+            v.space()
+            v.row("sht_ref", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                v.on_click(.ShotRefreshList)
+                v.text("sht_reft", "Refresh", sub_t)
+            }
+        }
+        v.scroll("sht_scr", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("sht_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                if s.shot_recent.len() == 0 {
+                    v.text("sht_emp", "No screenshots saved yet.", sub_t)
+                } else {
+                    for si in 0..s.shot_recent.len() {
+                        let sp = s.shot_recent[si]
+                        v.row("sh_${si}", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: row_st }) { mut v =>
+                            v.on_click(.PhotosOpenFile(sp.clone()))
+                            icon_photos("shi_${si}", 13.0, p.accent, mut v)
+                            v.text("shn_${si}", file_basename(sp), lbl_t)
+                            v.space()
+                            v.text("sho_${si}", "Open", sub_t)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     let p = theme_palette(s.config.theme_mode, s.config.accent_color)
     let k_ch: u32 = 'k'
@@ -2716,6 +3096,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     v.key(.Char { ch: k_ch }, ui.Mods { cmd: true }, .OpenPalette)
     v.key(.Char { ch: s_ch }, ui.Mods { ctrl: true }, .EditorSave)
     v.key(.Char { ch: s_ch }, ui.Mods { cmd: true }, .EditorSave)
+    v.key(.Char { ch: s_ch }, ui.Mods { ctrl: true, shift: true }, .OpenApp(.Screenshot))
     v.key(.Char { ch: t_ch }, ui.Mods { opt: true }, .ToggleLayout)
     v.key(.Tab, ui.Mods { opt: true }, .AltTabCycle)
     v.key(.Tab, ui.Mods { ctrl: true }, .AltTabCycle)

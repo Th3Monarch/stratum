@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.6.0'
+        default: '0.7.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -312,16 +312,16 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
-          ## Hito 2 (\`v0.6.0-os\`) — Tabbed Explorer, Start Menu \`.desktop\`, Calendar/Notifications & Real Quick Settings
-          - **Windows 11 Tabbed Explorer (\`Files\`):** multi-tab bar, Quick Access sidebar (\`Home\`, \`Desktop\`, \`Downloads\`, \`Documents\`, \`Pictures\`, \`Wine C:\`, \`Trash\`, \`Config\`, root), clickable breadcrumbs, Back/Forward/Up, live search filter, List/Grid toggle, Copy/Cut/Paste, inline Rename, Trash/Restore/Empty, new folder/file, and right-click context menu.
-          - **Start Menu All Apps & Recommended:** discovers installed Linux \`.desktop\` applications (\`/usr/share/applications\` + \`~/.local/share/applications\`), unified live search across native + Linux apps, and persistent **Recommended / Recent** items.
-          - **Notification Center, Calendar & Show Desktop:** clickable taskbar clock + date + bell with unread badge, persistent notifications panel with Clear/Dismiss, real monthly Calendar with navigation, and far-right Show Desktop strip.
-          - **Real Quick Settings:** draggable Volume & Brightness sliders, PipeWire audio output sink switcher (\`wpctl status\`), and Bluetooth adapter/device toggle (\`bluez\` / \`bluetoothctl\`).
+          ## Hito 3 (\`v0.7.0-os\`) — Everyday Native Apps, Browser & Wine 32/64 + DXVK
+          - **Preinstalled Web Browser (\`GNOME Web / Epiphany\`):** pinned in the taskbar, Start Menu, Desktop, and Command Palette (\`Ctrl+K\`).
+          - **Native Photos Image Viewer:** GPU-rendered PNG/JPG/WebP/BMP/GIF viewer with Previous/Next navigation, Zoom (\`25%–300%\`), **90° clockwise rotation**, **Set as Wallpaper**, and quick access to \`Pictures\`, \`Screenshots\`, and \`Wallpapers\`.
+          - **Native Calculator:** Win11-style layout with \`+ − × ÷\`, chained ops, \`%\`, \`x²\`, \`√x\`, \`1/x\`, \`±\`, backspace, divide-by-zero protection, and clickable calculation history.
+          - **Native Screenshot Capture (\`Ctrl+Shift+S\`):** Full Screen, 3s Delay, and Region Select (\`grim\` + \`slurp\` on Wayland, native GPU framebuffer fallback elsewhere), saving PNGs to \`~/Pictures/Screenshots\` with one-click view in Photos.
+          - **Wine 32-bit (\`wine32:i386\`) + 64-bit (\`wine64\`) + DXVK:** multiarch enabled in ISO, automatic \`.msi\` (\`msiexec /i\`) and \`.exe\` launching from Files, automatic DXVK DLL bootstrap into \`~/.stratum-wine\`, live status in Settings, and recursive \`.desktop\` + \`.lnk\` Start Menu discovery for installed Windows apps.
 
           ## Known Beta Limits
           - Disable **Secure Boot** in BIOS/UEFI when booting on bare metal.
           - In **VirtualBox**, use **BIOS** (\`--firmware bios --longmode on --pae on\`) and an **>= 8–16 GB** virtual disk (VirtualBox's EDK2 UEFI rejects hybrid GPT/APM CD-ROM headers from \`grub-mkrescue\`).
-          - Wine is currently 64-bit (\`wine64\`); 32-bit \`i386\` multiarch and bundled DXVK tarball are planned for the next release.
           - \`dualboot\` mode alongside a real Windows NTFS partition has not yet been tested on bare metal.
 
           ## Verification

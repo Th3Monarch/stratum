@@ -381,3 +381,97 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
         ev_ch.close_drain { move _ => () }
     }
 }
+
+
+test "calculator engine, image/wine helpers, decode rotation, and hito 3 views render" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        // Calculator arithmetic & edge cases
+        let c = CalcState {}
+        calc_digit(mut c, "1")
+        calc_digit(mut c, "2")
+        calc_op(mut c, "+")
+        calc_digit(mut c, "3")
+        calc_digit(mut c, "0")
+        calc_equals(mut c)
+        assert c.display == "42" && c.history.len() == 1
+
+        // Unary ops
+        calc_unary(mut c, "sq")
+        assert c.display == "1764"
+        calc_unary(mut c, "sqrt")
+        assert c.display == "42"
+        calc_clear(mut c)
+        calc_digit(mut c, "4")
+        calc_unary(mut c, "inv")
+        assert c.display == "0.25"
+
+        // History recall
+        calc_recall_history(mut c, "12 + 30 = 42")
+        assert c.display == "42"
+
+        // Negate, backspace, percent, divide-by-zero & recovery
+        calc_negate(mut c)
+        assert c.display == "-42"
+        calc_backspace(mut c)
+        assert c.display == "-4"
+        calc_clear(mut c)
+        calc_digit(mut c, "5")
+        calc_digit(mut c, "0")
+        calc_percent(mut c)
+        assert c.display == "0.5"
+        calc_clear(mut c)
+        calc_digit(mut c, "8")
+        calc_op(mut c, "/")
+        calc_digit(mut c, "0")
+        calc_equals(mut c)
+        assert c.error && c.display == "Cannot divide by zero"
+        calc_digit(mut c, "9")
+        assert !c.error && c.display == "9"
+
+        // Image / Wine / Screenshot helpers
+        assert is_image_file("photo.PNG")
+        assert is_image_file("wall.jpg")
+        assert is_image_file("shot.webp")
+        assert !is_image_file("setup.exe")
+        assert !is_image_file("notes.md")
+        assert is_wine_desktop_exec("stratum-wine-run app.exe", "app.desktop")
+        assert is_wine_desktop_exec("env WINEPREFIX=/x wine foo.exe", "wine/Programs/Foo.desktop")
+        assert !is_wine_desktop_exec("epiphany", "org.gnome.Epiphany.desktop")
+        let (w32, w64, dx) = parse_wine_status_line("wine32=yes wine64=yes dxvk=no")
+        assert w32 && w64 && !dx
+        assert screenshot_filename("2027-01-01", "17:30:45", 1) == "stratum-2027-01-01-173045.png"
+        assert screenshot_filename("2027-01-01", "17:30:45", 2) == "stratum-2027-01-01-173045-2.png"
+
+        // Decode + 90-degree rotation swaps dimensions
+        let wp_path = "wallpapers/stratum_bloom_dark.jpg"
+        if try { std.sys.Fs.exists(wp_path)? } catch { _ => false } {
+            if decode_image_rgba(wp_path, 256u64, 0) is .Some(i0) {
+                if decode_image_rgba(wp_path, 256u64, 1) is .Some(i1) {
+                    assert i0.w == i1.h && i0.h == i1.w
+                } else { assert false }
+            } else { assert false }
+        }
+
+        // Headless render of Calculator, Photos, Screenshot & Start Menu Wine entry
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState { wm: wm.WmState.new_default() }
+        s.desktop_apps.push(DesktopApp { name: "Notepad++", exec_cmd: "stratum-wine-run npp.exe", category: "Windows (Wine)", desktop_file: "npp.desktop" })
+        handle_msg(mut s, .OpenApp(.Calculator), cmd_tx, ev_ch)
+        handle_msg(mut s, .OpenApp(.Photos), cmd_tx, ev_ch)
+        handle_msg(mut s, .OpenApp(.Screenshot), cmd_tx, ev_ch)
+        handle_msg(mut s, .ToggleStartMenu, cmd_tx, ev_ch)
+        handle_msg(mut s, .StartToggleAllApps, cmd_tx, ev_ch)
+
+        let shell = ui.FakeShell {}
+        let text = ui.OutlineText {}
+        let sc = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
+        let _ = sc.step_with(s.clone(), mut shell, text, draw)
+        assert sc.rect_of(ui.key("stratum_root").child("sm_layer").child("sm_card")) is .Some(_)
+
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}

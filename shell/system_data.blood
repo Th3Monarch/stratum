@@ -286,3 +286,323 @@ pub fn copy_path_recursive(from: str, to: str, depth: u64) -> bool needs { std.s
     }
     all_ok
 }
+
+pub fn is_image_file(name: str) -> bool {
+    let low = name.lower()
+    low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg")
+        || low.ends_with(".webp") || low.ends_with(".bmp") || low.ends_with(".gif")
+        || low.ends_with(".qoi") || low.ends_with(".ppm") || low.ends_with(".tga")
+        || low.ends_with(".tif") || low.ends_with(".tiff")
+}
+
+pub fn is_wine_desktop_exec(exec_cmd: str, rel_path: str) -> bool {
+    let rl = rel_path.replace("\\", "/").lower()
+    let ex = exec_cmd.lower()
+    rl.contains("wine/") || rl.contains("programs/") && ex.contains("wine")
+        || ex.contains("stratum-wine-run") || ex.contains("env wineprefix=")
+        || ex.starts_with("wine ") || ex.contains("/wine ")
+}
+
+pub fn parse_wine_status_line(raw: str) -> (bool, bool, bool) {
+    let w32 = false
+    let w64 = false
+    let dx = false
+    for tok in raw.trim().split(" ") {
+        let t = tok.trim()
+        if t == "wine32=yes" { w32 = true }
+        else if t == "wine64=yes" { w64 = true }
+        else if t == "dxvk=yes" { dx = true }
+    }
+    (w32, w64, dx)
+}
+
+pub fn screenshot_filename(date_ymd: str, clock_hms: str, seq: u64) -> str {
+    let d = date_ymd.trim().replace("/", "-").replace(":", "-").replace(" ", "_")
+    let c = clock_hms.trim().replace(":", "").replace(" ", "")
+    let d_ok = if d.len() >= 8 { d } else { "2027-01-01" }
+    let c_ok = if c.len() >= 4 { c } else { "000000" }
+    if seq > 1 {
+        "stratum-${d_ok}-${c_ok}-${seq}.png"
+    } else {
+        "stratum-${d_ok}-${c_ok}.png"
+    }
+}
+
+pub struct CalcState {
+    pub display: str = "0",
+    pub expr: str = "",
+    pub acc: f64 = 0.0,
+    pub pending_op: str = "",
+    pub entering_new: bool = true,
+    pub error: bool = false,
+    pub history: Vec<str> = [],
+}
+
+fn abs_f64(x: f64) -> f64 {
+    if x < 0.0 { -x } else { x }
+}
+
+fn sqrt_f64(x: f64) -> f64 {
+    if x <= 0.0 { return 0.0 }
+    let g: f64 = if x > 1.0 { x * 0.5 } else { 1.0 }
+    for _ in 0..24 {
+        let next = 0.5 * (g + x / g)
+        if abs_f64(next - g) <= 1e-13 * (1.0 + g) { return next }
+        g = next
+    }
+    g
+}
+
+fn parse_calc_f64(s: str) -> f64 {
+    let t = s.trim()
+    if t.is_empty() { return 0.0 }
+    let neg = false
+    let idx: u64 = 0
+    if t.byte(0u64) == 45u8 {
+        neg = true
+        idx = 1
+    } else if t.byte(0u64) == 43u8 {
+        idx = 1
+    }
+    let val: f64 = 0.0
+    let seen_dot = false
+    let frac_scale: f64 = 0.1
+    while idx < t.len() {
+        let b = t.byte(idx)
+        if b >= 48u8 && b <= 57u8 {
+            let d = (b - 48u8).to_f64()
+            if !seen_dot {
+                val = val * 10.0 + d
+            } else {
+                val = val + d * frac_scale
+                frac_scale = frac_scale * 0.1
+            }
+        } else if b == 46u8 && !seen_dot {
+            seen_dot = true
+        } else {
+            break
+        }
+        idx += 1
+    }
+    if neg { -val } else { val }
+}
+
+pub fn format_calc_num(v: f64) -> str {
+    if v != v { return "Error" }
+    let a = abs_f64(v)
+    if a == 0.0 { return "0" }
+    if a < 1e12 {
+        let iv = v.to_i64()
+        if abs_f64(v - iv.to_f64()) < 1e-9 {
+            return "${iv}"
+        }
+    }
+    let raw = "${v}"
+    if !raw.contains(".") || raw.contains("e") || raw.contains("E") {
+        return raw
+    }
+    let end = raw.len()
+    while end > 0 && raw.byte(end - 1) == 48u8 {
+        end -= 1
+    }
+    if end > 0 && raw.byte(end - 1) == 46u8 {
+        end -= 1
+    }
+    if end == 0 { "0" } else { raw[0..end].clone() }
+}
+
+fn calc_op_glyph(op: str) -> str {
+    if op == "*" { "×" }
+    else if op == "/" { "÷" }
+    else if op == "-" { "−" }
+    else { op.clone() }
+}
+
+fn calc_apply_binary(a: f64, b: f64, op: str) -> (f64, bool) {
+    if op == "+" { (a + b, true) }
+    else if op == "-" { (a - b, true) }
+    else if op == "*" { (a * b, true) }
+    else if op == "/" {
+        if abs_f64(b) < 1e-15 { (0.0, false) } else { (a / b, true) }
+    } else {
+        (b, true)
+    }
+}
+
+fn calc_push_history(mut c: CalcState, line: str) {
+    let next: Vec<str> = [line.clone()]
+    for h in c.history {
+        if next.len() >= 10 { break }
+        next.push(h.clone())
+    }
+    c.history = move next
+}
+
+pub fn calc_clear(mut c: CalcState) {
+    c.display = "0"
+    c.expr = ""
+    c.acc = 0.0
+    c.pending_op = ""
+    c.entering_new = true
+    c.error = false
+}
+
+pub fn calc_clear_entry(mut c: CalcState) {
+    if c.error {
+        calc_clear(mut c)
+        return
+    }
+    c.display = "0"
+    c.entering_new = true
+}
+
+pub fn calc_digit(mut c: CalcState, d: str) {
+    if c.error { calc_clear(mut c) }
+    if c.entering_new || c.display == "0" {
+        c.display = d.clone()
+        c.entering_new = false
+    } else if c.display.len() < 18 {
+        c.display = "${c.display}${d}"
+    }
+}
+
+pub fn calc_dot(mut c: CalcState) {
+    if c.error { calc_clear(mut c) }
+    if c.entering_new {
+        c.display = "0."
+        c.entering_new = false
+    } else if !c.display.contains(".") && c.display.len() < 18 {
+        c.display = "${c.display}."
+    }
+}
+
+pub fn calc_backspace(mut c: CalcState) {
+    if c.error {
+        calc_clear(mut c)
+        return
+    }
+    if c.entering_new { return }
+    if c.display.len() <= 1 || (c.display.len() == 2 && c.display.starts_with("-")) {
+        c.display = "0"
+        c.entering_new = true
+    } else {
+        c.display = c.display[0..c.display.len() - 1].clone()
+    }
+}
+
+pub fn calc_negate(mut c: CalcState) {
+    if c.error { return }
+    let v = parse_calc_f64(c.display)
+    c.display = format_calc_num(-v)
+}
+
+pub fn calc_percent(mut c: CalcState) {
+    if c.error { return }
+    let v = parse_calc_f64(c.display)
+    let res = if !c.pending_op.is_empty() && (c.pending_op == "+" || c.pending_op == "-") {
+        c.acc * v / 100.0
+    } else {
+        v / 100.0
+    }
+    c.display = format_calc_num(res)
+    c.entering_new = true
+}
+
+pub fn calc_unary(mut c: CalcState, op: str) {
+    if c.error { calc_clear(mut c) }
+    let v = parse_calc_f64(c.display)
+    if op == "sq" {
+        let res = v * v
+        let fs = format_calc_num(res)
+        c.expr = "(${format_calc_num(v)})²"
+        c.display = fs
+        c.entering_new = true
+    } else if op == "sqrt" {
+        if v < 0.0 {
+            c.display = "Invalid input"
+            c.error = true
+            c.pending_op = ""
+            c.entering_new = true
+            return
+        }
+        let res = sqrt_f64(v)
+        c.expr = "√(${format_calc_num(v)})"
+        c.display = format_calc_num(res)
+        c.entering_new = true
+    } else if op == "inv" {
+        if abs_f64(v) < 1e-15 {
+            c.display = "Cannot divide by zero"
+            c.error = true
+            c.pending_op = ""
+            c.entering_new = true
+            return
+        }
+        let res = 1.0 / v
+        c.expr = "1/(${format_calc_num(v)})"
+        c.display = format_calc_num(res)
+        c.entering_new = true
+    }
+}
+
+pub fn calc_op(mut c: CalcState, op: str) {
+    if c.error { calc_clear(mut c) }
+    let cur = parse_calc_f64(c.display)
+    if !c.pending_op.is_empty() && !c.entering_new {
+        let (res, ok) = calc_apply_binary(c.acc, cur, c.pending_op)
+        if !ok {
+            c.display = "Cannot divide by zero"
+            c.expr = ""
+            c.error = true
+            c.pending_op = ""
+            c.entering_new = true
+            return
+        }
+        c.acc = res
+        c.display = format_calc_num(res)
+    } else {
+        c.acc = cur
+    }
+    c.pending_op = op.clone()
+    c.expr = "${format_calc_num(c.acc)} ${calc_op_glyph(op)}"
+    c.entering_new = true
+}
+
+pub fn calc_equals(mut c: CalcState) {
+    if c.error {
+        calc_clear(mut c)
+        return
+    }
+    if c.pending_op.is_empty() { return }
+    let cur = parse_calc_f64(c.display)
+    let lhs = format_calc_num(c.acc)
+    let rhs = format_calc_num(cur)
+    let glyph = calc_op_glyph(c.pending_op)
+    let (res, ok) = calc_apply_binary(c.acc, cur, c.pending_op)
+    if !ok {
+        c.display = "Cannot divide by zero"
+        c.expr = "${lhs} ${glyph} ${rhs}"
+        c.error = true
+        c.pending_op = ""
+        c.entering_new = true
+        return
+    }
+    let out_s = format_calc_num(res)
+    c.expr = "${lhs} ${glyph} ${rhs} ="
+    c.display = out_s.clone()
+    calc_push_history(mut c, "${lhs} ${glyph} ${rhs} = ${out_s}")
+    c.acc = res
+    c.pending_op = ""
+    c.entering_new = true
+}
+
+pub fn calc_recall_history(mut c: CalcState, entry: str) {
+    let parts = entry.split("=")
+    if parts.len() >= 2 {
+        let rhs = parts[parts.len() - 1].trim().clone()
+        if !rhs.is_empty() {
+            c.display = rhs
+            c.error = false
+            c.entering_new = false
+        }
+    }
+}

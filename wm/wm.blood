@@ -11,6 +11,9 @@ pub enum AppKind {
     Store,
     Settings,
     Installer,
+    Photos,
+    Calculator,
+    Screenshot,
 }
 
 pub fn app_title(kind: AppKind) -> str {
@@ -22,6 +25,9 @@ pub fn app_title(kind: AppKind) -> str {
         .Store => "Store",
         .Settings => "Settings",
         .Installer => "Install OS",
+        .Photos => "Photos",
+        .Calculator => "Calculator",
+        .Screenshot => "Screenshot",
     }
 }
 
@@ -129,13 +135,19 @@ pub fn WmState.open_window(mut s: WmState, kind: AppKind) -> u64 {
     let id = s.next_id
     s.next_id += 1
     let off = ((s.workspace_count(s.active_workspace) % 5).to_f32()) * 32.0
+    let (def_w, def_h): (f32, f32) = match kind {
+        .Calculator => (360.0, 500.0),
+        .Screenshot => (560.0, 420.0),
+        .Photos => (820.0, 560.0),
+        _ => (720.0, 480.0),
+    }
     let w = Window {
         id,
         kind,
         title: app_title(kind),
         workspace: s.active_workspace,
         maximized: false,
-        float_rect: WinRect { x: 150.0 + off, y: 44.0 + off, w: 720.0, h: 480.0 },
+        float_rect: WinRect { x: 150.0 + off, y: 44.0 + off, w: def_w, h: def_h },
     }
     s.windows.push(move w)
     s.focused_id = id

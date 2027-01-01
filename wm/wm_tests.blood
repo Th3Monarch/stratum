@@ -159,4 +159,22 @@ test "minimize, all 7 snap sides, edge snap detection, and Store/Settings kinds"
     let inst_id = s.open_window(.Installer)
     assert app_title(.Installer) == "Install OS"
     assert s.window_by_id(inst_id) is .Some(_)
+
+    let calc_id = s.open_window(.Calculator)
+    assert app_title(.Calculator) == "Calculator"
+    if s.window_by_id(calc_id) is .Some(cw) {
+        assert cw.float_rect.w == 360.0 && cw.float_rect.h == 500.0
+    } else { assert false }
+
+    let photo_id = s.open_window(.Photos)
+    assert app_title(.Photos) == "Photos"
+    if s.window_by_id(photo_id) is .Some(pw) {
+        assert pw.float_rect.w == 820.0 && pw.float_rect.h == 560.0
+    } else { assert false }
+
+    let shot_id = s.open_window(.Screenshot)
+    assert app_title(.Screenshot) == "Screenshot"
+    if s.window_by_id(shot_id) is .Some(sw) {
+        assert sw.float_rect.w == 560.0 && sw.float_rect.h == 420.0
+    } else { assert false }
 }

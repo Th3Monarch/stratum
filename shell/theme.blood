@@ -167,33 +167,93 @@ pub struct DecodedWallpaper {
     pub h: u64,
 }
 
-pub fn decode_wallpaper_rgba(path: str) -> Option<DecodedWallpaper> needs { std.sys.Fs } {
+pub fn decode_image_rgba(path: str, max_side: u64, rot_quarter: i32) -> Option<DecodedWallpaper> needs { std.sys.Fs } {
     if path.trim().is_empty() { return .None }
     let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
     let img = try { image.decode(bytes.view_of(), image.Caps.default())? } catch { _ => return .None }
-    let w = img.w.to_u64()
-    let h = img.h.to_u64()
-    if w == 0 || h == 0 { return .None }
-    let max_w: u64 = 1920
-    if w <= max_w {
-        return .Some(DecodedWallpaper { pixels: img.pixels, w, h })
-    }
-    let nw = max_w
-    let nh = std.num.max<u64>(1, (h * max_w) / w)
-    let out: Vec<u8> = Vec.with_capacity(nw * nh * 4)
+    let sw = img.w.to_u64()
+    let sh = img.h.to_u64()
+    if sw == 0 || sh == 0 { return .None }
+
+    let cap = if max_side < 64 { 64u64 } else { max_side }
+    let longest = if sw > sh { sw } else { sh }
+    let dw = if longest <= cap { sw } else { std.num.max<u64>(1, (sw * cap) / longest) }
+    let dh = if longest <= cap { sh } else { std.num.max<u64>(1, (sh * cap) / longest) }
+
     let src = img.pixels.view_of()
-    for y in 0..nh {
-        let sy = (y * h) / nh
-        for x in 0..nw {
-            let sx = (x * w) / nw
-            let si = (sy * w + sx) * 4
-            out.push(src[si])
-            out.push(src[si + 1])
-            out.push(src[si + 2])
-            out.push(255u8)
+    let scaled: Vec<u8> = if dw == sw && dh == sh {
+        img.pixels
+    } else {
+        let tmp: Vec<u8> = Vec.with_capacity(dw * dh * 4)
+        for y in 0..dh {
+            let sy = (y * sh) / dh
+            for x in 0..dw {
+                let sx = (x * sw) / dw
+                let si = (sy * sw + sx) * 4
+                tmp.push(src[si])
+                tmp.push(src[si + 1])
+                tmp.push(src[si + 2])
+                tmp.push(src[si + 3])
+            }
         }
+        move tmp
     }
-    .Some(DecodedWallpaper { pixels: out, w: nw, h: nh })
+
+    let rot = ((rot_quarter % 4) + 4) % 4
+    if rot == 0 {
+        return .Some(DecodedWallpaper { pixels: scaled, w: dw, h: dh })
+    }
+    let s2 = scaled.view_of()
+    if rot == 1 {
+        // 90° clockwise: (x, y) -> (dh - 1 - y, x), output size (dh, dw)
+        let out: Vec<u8> = Vec.with_capacity(dw * dh * 4)
+        for oy in 0..dw {
+            for ox in 0..dh {
+                let sx = oy
+                let sy = dh - 1 - ox
+                let si = (sy * dw + sx) * 4
+                out.push(s2[si])
+                out.push(s2[si + 1])
+                out.push(s2[si + 2])
+                out.push(s2[si + 3])
+            }
+        }
+        .Some(DecodedWallpaper { pixels: out, w: dh, h: dw })
+    } else if rot == 2 {
+        // 180°: (x, y) -> (dw - 1 - x, dh - 1 - y)
+        let out: Vec<u8> = Vec.with_capacity(dw * dh * 4)
+        for oy in 0..dh {
+            let sy = dh - 1 - oy
+            for ox in 0..dw {
+                let sx = dw - 1 - ox
+                let si = (sy * dw + sx) * 4
+                out.push(s2[si])
+                out.push(s2[si + 1])
+                out.push(s2[si + 2])
+                out.push(s2[si + 3])
+            }
+        }
+        .Some(DecodedWallpaper { pixels: out, w: dw, h: dh })
+    } else {
+        // 270° clockwise: (x, y) -> (y, dw - 1 - x), output size (dh, dw)
+        let out: Vec<u8> = Vec.with_capacity(dw * dh * 4)
+        for oy in 0..dw {
+            let sx = dw - 1 - oy
+            for ox in 0..dh {
+                let sy = ox
+                let si = (sy * dw + sx) * 4
+                out.push(s2[si])
+                out.push(s2[si + 1])
+                out.push(s2[si + 2])
+                out.push(s2[si + 3])
+            }
+        }
+        .Some(DecodedWallpaper { pixels: out, w: dh, h: dw })
+    }
+}
+
+pub fn decode_wallpaper_rgba(path: str) -> Option<DecodedWallpaper> needs { std.sys.Fs } {
+    decode_image_rgba(path, 1920u64, 0)
 }
 
 // Legacy palette aliases retained for readability where static colors are helpful.
