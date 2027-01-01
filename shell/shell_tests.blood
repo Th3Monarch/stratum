@@ -199,6 +199,9 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
         handle_msg(mut s, .FinishOobe, cmd_tx, ev_ch)
         assert !s.oobe_open
 
+        assert short_error_line("line1\nE: Unable to locate package htop\n\n", 84) == "E: Unable to locate package htop"
+        assert short_error_line("abcdefghijklmnopqrstuvwxyz", 10) == "abcdefg..."
+
         cmd_tx.release()
         cmd_ch.close_drain { move _ => () }
         ev_ch.close_drain { move _ => () }

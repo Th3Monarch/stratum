@@ -440,6 +440,23 @@ pub fn list_directory(dir: str) -> Result<Vec<FileEntry>, str> needs { std.sys.F
     .Ok(out)
 }
 
+pub fn short_error_line(raw: str, max_len: u64) -> str {
+    let norm = raw.replace("\r\n", "\n").replace("\r", "\n")
+    let chosen = ""
+    for line in norm.split("\n") {
+        let t = line.trim()
+        if !t.is_empty() {
+            chosen = t.clone()
+        }
+    }
+    if chosen.is_empty() { return "" }
+    if max_len > 3 && chosen.len() > max_len {
+        "${chosen[0..max_len - 3]}..."
+    } else {
+        chosen
+    }
+}
+
 pub fn format_size(bytes: u64) -> str {
     if bytes < 1024 { return "${bytes} B" }
     if bytes < 1_048_576 { return "${bytes / 1024} KB" }
@@ -460,7 +477,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.4.0 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Stratum 0.4.1 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
     let oobe_sentinel = std.path.join(std.path.join(std.path.join(home_dir(), ".config"), "stratum"), "first-boot")
@@ -775,7 +792,7 @@ pub fn handle_msg(
         }
         .SnapFocused(side) => {
             if s.wm.focused_id != 0 {
-                s.wm.snap_float(s.wm.focused_id, side, 1344.0, 776.0)
+                s.wm.snap_float(s.wm.focused_id, side, 1264.0, 736.0)
                 persist_layout_and_ws(mut s)
             }
         }
@@ -970,15 +987,15 @@ pub fn handle_msg(
             std.Log.info("layout toggled", [.Str("mode", wm.layout_name(mode))])
         }
         .NudgeFloat { id, dx, dy } => {
-            s.wm.nudge_float(id, dx, dy, 1340.0, 780.0)
+            s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
         }
         .DragFloat { id, dx, dy } => {
             s.wm.focus_window(id)
-            s.wm.nudge_float(id, dx, dy, 1340.0, 780.0)
+            s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
         }
         .ResizeFloat { id, dw, dh } => {
             s.wm.focus_window(id)
-            s.wm.resize_float(id, dw, dh, 1340.0, 780.0)
+            s.wm.resize_float(id, dw, dh, 1264.0, 736.0)
         }
         .ToggleFullscreen => {
             s.power_menu_open = false
@@ -1391,7 +1408,7 @@ pub fn run_worker(
                         args.push(password)
                     }
                     let (out, ok) = run_quick("nmcli", args, 25_000_000_000u64)
-                    let msg = if ok { "Connected to ${ssid}" } else { "Wi-Fi failed: ${out.trim()}" }
+                    let msg = if ok { "Connected to ${ssid}" } else { "Wi-Fi failed: ${short_error_line(out, 68)}" }
                     let _ = ev_tx.try_send(WorkerEvent.WifiResult { ok, message: msg })
                 }
             }
@@ -1404,9 +1421,9 @@ pub fn run_worker(
                         summary: "Stratum Store installs .deb packages inside StratumOS Linux.",
                     })
                 } else {
-                    let script = "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${apt_pkg}"
-                    let (out, ok) = run_quick("sudo", ["-n", "sh", "-c", script], 180_000_000_000u64)
-                    let summary = if ok { "Installed ${name}" } else { "Install failed: ${out.trim()}" }
+                    let script = "set -o pipefail; (apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ${apt_pkg}) 2>&1 | tee /tmp/stratum-store.log"
+                    let (out, ok) = run_quick("sudo", ["-n", "bash", "-c", script], 180_000_000_000u64)
+                    let summary = if ok { "Installed ${name}" } else { "Install failed: ${short_error_line(out, 68)} (log: /tmp/stratum-store.log)" }
                     let _ = ev_tx.try_send(WorkerEvent.StoreInstallDone { id, name, ok, summary })
                 }
             }
@@ -1479,7 +1496,7 @@ pub fn run_worker(
                     let summary = if ok {
                         "Installation complete! Reboot to launch from disk."
                     } else {
-                        "Install failed: ${out.trim()}"
+                        "Install failed: ${short_error_line(out, 72)}"
                     }
                     let _ = ev_tx.try_send(WorkerEvent.InstallFinished { ok, summary })
                 }

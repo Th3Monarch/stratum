@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.4.0'
+        default: '0.4.1'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -312,12 +312,12 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
-          ## What's Fixed in Hito 4 (\`v0.4.0-os\`)
-          - **Real Linux GPU renderer:** built with \`wgpu-native v29.0.1.1\` via \`BLOOD_CC\` wrapper (\`-DUI_LINUX_HAS_WGPU=1\`), bundling \`libwgpu_native.so\` in \`/opt/stratum/lib/\` and verified with \`ldd\`.
-          - **Auto software-renderer fallback:** \`stratum-session\` and \`labwc/autostart\` automatically retry with \`pixman\` + Mesa \`lavapipe\` when VirtualBox/VM 3D acceleration is disabled.
-          - **Fixed \`sudo\` ownership:** overlay copies with \`--no-preserve=ownership\` + \`chown -R root:root /etc /usr/local/bin\`, verified with \`su - stratum -c "sudo -n true"\`.
-          - **Loop-free recovery shell:** \`[S] Bash shell\` launches \`/bin/bash\` (non-login) so \`.bash_profile\` doesn't re-trigger \`stratum-session\`.
-          - **Clean \`labwc/rc.xml\`:** removed invalid \`ToggleShowDesktop\` binding.
+          ## What's Fixed in \`v0.4.1-os\` (Live VirtualBox QA Fixes)
+          - **Auto-managed Ethernet/NAT:** added \`NetworkManager\` \`unmanaged-devices=none\` + \`netplan\` renderer so wired/VM internet connects automatically on boot and **Stratum Store** installs \`.deb\` apps cleanly.
+          - **Single-line toast & error logs:** truncated toast/error summaries to one clean line (\`<= 84\` chars), positioned toast above the \`48px\` taskbar (\`bottom: 60px\`), and saved full APT logs to \`/tmp/stratum-store.log\`.
+          - **Disk size pre-flight check:** \`stratum-install\` checks \`>= 8 GiB\` before partitioning/extracting.
+          - **Physical \`Ctrl\` shortcuts on Wayland:** bound both \`ctrl: true\` and \`cmd: true\` for \`Ctrl+K\`, \`Ctrl+S\`, and \`Ctrl+1..5\`.
+          - **\`wine64\` symlink & UI polish:** added \`/usr/local/bin/wine64 -> /usr/bin/wine\`, fixed \`PID\` column width (\`46px\`) in Monitor, clamped Floating bounds for \`1280×800\`, and added \`Install\` taskbar pill when Installer is open.
 
           ## Verification
           - Built automatically in GitHub Actions (\`ubuntu-24.04\`), size verified \`< 1.9 GiB\`.

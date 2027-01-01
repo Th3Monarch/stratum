@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BINARY="${REPO_ROOT}/dist/stratum"
 WGPU_LIB=""
 FONTS_DIR="${REPO_ROOT}/fonts"
-VERSION="0.4.0"
+VERSION="0.4.1"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -191,11 +191,17 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
 cp -r --no-preserve=ownership "$OVERLAY"/. "$ROOTFS/"
 chown -R root:root "$ROOTFS/etc" "$ROOTFS/usr/local/bin"
 chmod 0755 "$ROOTFS/etc/sudoers.d"
-sed -i "s/0\.4\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+chmod 0600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
+sed -i "s/0\.4\.1/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
 chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
 chown -R 1000:1000 "$ROOTFS/home/stratum"
+chroot "$ROOTFS" /bin/bash -euo pipefail -c '
+  if command -v wine >/dev/null && ! command -v wine64 >/dev/null; then
+    ln -sf "$(command -v wine)" /usr/local/bin/wine64
+  fi
+'
 chroot "$ROOTFS" systemctl enable stratum-boot-probe.service
 
 echo "==> [5/7] Verifying binary dependencies, wgpu-native, sudo, tools & initramfs..."
@@ -220,6 +226,8 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   (command -v wine64 >/dev/null || command -v wine >/dev/null)
   command -v wpctl >/dev/null
   command -v nmcli >/dev/null
+  command -v wine64 >/dev/null
+  test -f /etc/NetworkManager/conf.d/10-stratum-managed.conf
   command -v stratum-install >/dev/null
   command -v grub-install >/dev/null
   command -v os-prober >/dev/null

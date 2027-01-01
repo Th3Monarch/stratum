@@ -1,7 +1,7 @@
 NAME="StratumOS"
-VERSION="0.4.0"
-VERSION_ID="0.4.0"
-PRETTY_NAME="StratumOS 0.4.0 (Blood Native GPU OS)"
+VERSION="0.4.1"
+VERSION_ID="0.4.1"
+PRETTY_NAME="StratumOS 0.4.1 (Blood Native GPU OS)"
 ID=stratumos
 ID_LIKE=ubuntu
 HOME_URL="https://github.com/Th3Monarch/stratum"

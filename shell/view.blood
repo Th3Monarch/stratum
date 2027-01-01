@@ -100,6 +100,15 @@ fn draw_taskbar_center_cluster(s: AppState, mut v: ui.View<Msg>) {
         draw_taskbar_app_btn(s, .Monitor, "Mon", "mon", mut v)
         draw_taskbar_app_btn(s, .Store, "Store", "store", mut v)
         draw_taskbar_app_btn(s, .Settings, "Settings", "set", mut v)
+        let inst_open = false
+        for id in s.wm.workspace_windows(s.wm.active_workspace) {
+            if s.wm.window_by_id(id) is .Some(w) && w.kind == .Installer {
+                inst_open = true
+            }
+        }
+        if inst_open {
+            draw_taskbar_app_btn(s, .Installer, "Install", "inst", mut v)
+        }
     }
 }
 
@@ -528,8 +537,9 @@ fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
         }
         v.rect("mon_s1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
         v.row("mon_cols", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-            v.text("mc_pid", "PID", hdr_t)
-            v.spacer("mc_s1", .Fixed(24.0), .Fixed(1.0))
+            v.row("mc_pid_w", ui.Box { w: .Fixed(46.0), h: .Hug, align: .Center }) { mut v =>
+                v.text("mc_pid", "PID", hdr_t)
+            }
             v.text("mc_name", "PROCESS", hdr_t)
             v.space()
             v.text("mc_mem", "RAM", hdr_t)
@@ -539,8 +549,9 @@ fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
                 for i in 0..s.sys.procs.len() {
                     let p = s.sys.procs[i]
                     v.row("mp_${i}", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
-                        v.text("mpp_${i}", "${p.pid}", hdr_t)
-                        v.spacer("mps_${i}", .Fixed(18.0), .Fixed(1.0))
+                        v.row("mppw_${i}", ui.Box { w: .Fixed(46.0), h: .Hug, align: .Center }) { mut v =>
+                            v.text("mpp_${i}", "${p.pid}", hdr_t)
+                        }
                         v.text("mpn_${i}", p.name, row_t)
                         v.space()
                         v.text("mpm_${i}", "${p.mem_mb} MB", hdr_t)
@@ -648,7 +659,7 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.4.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.4.1 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
                 v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
@@ -773,7 +784,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("inst_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("inst_hdr_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.row("inst_hdr_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("inst_title", "Install StratumOS 0.4.0 to Disk", title_t)
+                    v.text("inst_title", "Install StratumOS 0.4.1 to Disk", title_t)
                     v.space()
                     v.row("inst_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.RefreshDisks)
@@ -1304,7 +1315,7 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.4.0", sub_t)
+                v.text("sm_ver", "StratumOS 0.4.1", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -1640,7 +1651,7 @@ fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
         v.col("oobe_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 16.0, style: modal_st }) { mut v =>
             v.text("oobe_step", "STEP ${s.oobe_step + 1} OF 3", mono_t)
             if s.oobe_step == 0 {
-                v.text("oobe_t0", "Welcome to StratumOS 0.4.0", title_t)
+                v.text("oobe_t0", "Welcome to StratumOS 0.4.1", title_t)
                 v.text("oobe_s0", "A fast, matte graphite native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
             } else if s.oobe_step == 1 {
                 v.text("oobe_t1", "Personalize Your Desktop", title_t)
@@ -1721,7 +1732,9 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     let t_ch: u32 = 't'
     v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleFullscreen)
     v.key(.Char { ch: k_ch }, ui.Mods { ctrl: true }, .OpenPalette)
+    v.key(.Char { ch: k_ch }, ui.Mods { cmd: true }, .OpenPalette)
     v.key(.Char { ch: s_ch }, ui.Mods { ctrl: true }, .EditorSave)
+    v.key(.Char { ch: s_ch }, ui.Mods { cmd: true }, .EditorSave)
     v.key(.Char { ch: t_ch }, ui.Mods { opt: true }, .ToggleLayout)
     v.key(.Left, ui.Mods { opt: true }, .SnapFocused(.Left))
     v.key(.Right, ui.Mods { opt: true }, .SnapFocused(.Right))
@@ -1729,6 +1742,7 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     for ws in 1u64..=5u64 {
         let digit: u32 = '0' + ws.to_u32()
         v.key(.Char { ch: digit }, ui.Mods { ctrl: true }, .SwitchWorkspace(ws))
+        v.key(.Char { ch: digit }, ui.Mods { cmd: true }, .SwitchWorkspace(ws))
     }
 
     v.stack("stratum_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -1755,10 +1769,10 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
                 pad: ui.Insets.xy(12.0, 8.0),
             })
             let toast_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(s.fonts_loaded, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-            v.col("toast_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+            v.col("toast_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 60.0, specified: true }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
                 v.row("toast_box", ui.Box { w: .Hug, h: .Hug, style: toast_st }) { mut v =>
                     v.on_click(.DismissToast)
-                    v.text("toast_t", s.toast, toast_t)
+                    v.text("toast_t", short_error_line(s.toast, 84), toast_t)
                 }
             }
         }

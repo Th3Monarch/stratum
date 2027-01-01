@@ -82,6 +82,13 @@ if [[ "$MODE" == "erase" ]]; then
     echo "error: target block device not found: $DISK" >&2
     exit 1
   fi
+  DISK_BYTES="$(blockdev --getsize64 "$DISK" 2>/dev/null || echo 0)"
+  MIN_BYTES=7516192768
+  if [[ "$DISK_BYTES" -lt "$MIN_BYTES" ]]; then
+    DISK_GIB="$(( DISK_BYTES / 1073741824 ))"
+    echo "error: target $DISK is too small (${DISK_GIB} GiB). StratumOS requires at least 8 GiB." >&2
+    exit 1
+  fi
   echo "==> [1/6] Partitioning $DISK (GPT: BIOS boot + 512 MiB EFI + ext4 root)..."
   wipefs -a "$DISK" >/dev/null 2>&1 || true
   parted -s "$DISK" mklabel gpt
