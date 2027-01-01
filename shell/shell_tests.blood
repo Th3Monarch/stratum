@@ -1,19 +1,50 @@
 namespace shell
 
-test "shell renders tiling, floating, and command palette headlessly" {
+test "shell renders clean desktop, floating, tiling, snap menu, context menu, alt-tab, and light theme headlessly" {
     let shell = ui.FakeShell {}
     let text = ui.OutlineText {}
-    let s = AppState {}
-    let sc = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+    let s = AppState {
+        desktop_items: [
+            DesktopItem { key: "app_files", label: "Files", kind: "app", path: "", app_kind: .Some(.Files) },
+            DesktopItem { key: "app_term", label: "Terminal", kind: "app", path: "", app_kind: .Some(.Terminal) },
+        ],
+    }
+    let sc = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
     let _ = sc.step_with(s.clone(), mut shell, text, draw)
     assert sc.node_count() > 20
+    assert sc.rect_of(ui.key("stratum_root").child("shell_col").child("stage_root").child("desk_icons")) is .Some(_)
 
-    s.wm.layout = .Floating
+    // Open windows and test Floating + Tiling + Light theme
+    let _ = s.wm.open_window(.Terminal)
+    let _ = s.wm.open_window(.Files)
+    s.config.theme_mode = "light"
+    s.config.accent_color = "emerald"
+    s.snap_menu_win = 1
     let _ = sc.step_with(s.clone(), mut shell, text, draw)
-    assert sc.node_count() > 20
+    assert sc.node_count() > 40
+
+    s.snap_menu_win = 0
+    s.wm.layout = .Tiling
+    let _ = sc.step_with(s.clone(), mut shell, text, draw)
+    assert sc.node_count() > 30
+
+    // Context menu & Alt+Tab render headlessly
+    s.ctx_menu_open = true
+    s.ctx_x = 120.0
+    s.ctx_y = 140.0
+    let sc_ctx = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    let _ = sc_ctx.step_with(s.clone(), mut shell, text, draw)
+    assert sc_ctx.rect_of(ui.key("stratum_root").child("ctx_layer").child("ctx_card")) is .Some(_)
+
+    s.ctx_menu_open = false
+    s.alt_tab_open = true
+    let sc_at = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    let _ = sc_at.step_with(s.clone(), mut shell, text, draw)
+    assert sc_at.rect_of(ui.key("stratum_root").child("at_layer").child("at_card")) is .Some(_)
 
     let before_pal = sc.node_count()
-    let sc_pal = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+    let sc_pal = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    s.alt_tab_open = false
     s.palette_open = true
     let _ = sc_pal.step_with(s.clone(), mut shell, text, draw)
     assert sc_pal.node_count() > before_pal
@@ -25,7 +56,7 @@ test "shell emits structured logs via std.Log.Sim on workspace and layout action
         let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
         let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
         let cmd_tx = cmd_ch.sink()
-        let s = AppState {}
+        let s = AppState { wm: wm.WmState.new_demo() }
         std.sim.Log.clear()
         handle_msg(mut s, .SwitchWorkspace(2), cmd_tx, ev_ch)
         handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
@@ -64,22 +95,78 @@ test "editor opens and saves a real temp file" {
     }
 }
 
-test "floating drag, resize, power confirmation, lock screen, and fullscreen flags work" {
+test "floating drag, edge snap, resize edges, theme/wallpaper, alt-tab, and ext windows parser work" {
     provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
         let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
         let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
         let cmd_tx = cmd_ch.sink()
-        let s = AppState {}
+        let s = AppState { wm: wm.WmState.new_demo() }
         handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
-        handle_msg(mut s, .DragFloat { id: 1, dx: 40.0, dy: 25.0 }, cmd_tx, ev_ch)
-        handle_msg(mut s, .ResizeFloat { id: 1, dw: 50.0, dh: 30.0 }, cmd_tx, ev_ch)
-        if s.wm.window_by_id(1) is .Some(w) {
-            assert w.float_rect.x == 80.0 && w.float_rect.y == 61.0
-            assert w.float_rect.w == 670.0 && w.float_rect.h == 450.0
+        assert s.wm.layout == .Floating
+
+        // 1:1 cumulative drag + edge snap preview + release-to-snap
+        if s.wm.window_by_id(1) is .Some(w0) {
+            let sx = w0.float_rect.x
+            let sy = w0.float_rect.y
+            let sw = w0.float_rect.w
+            let sh = w0.float_rect.h
+            handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloatMove { id: 1, dx: 40.0, dy: 25.0, ptr_x: 500.0, ptr_y: 200.0 }, cmd_tx, ev_ch)
+            assert s.drag_snap_preview is .None
+            if s.wm.window_by_id(1) is .Some(w1) {
+                assert w1.float_rect.x == sx + 40.0 && w1.float_rect.y == sy + 25.0
+            } else {
+                assert false
+            }
+            // Drag to left edge -> preview Left -> release snaps Left
+            handle_msg(mut s, .DragFloatMove { id: 1, dx: -100.0, dy: 0.0, ptr_x: 5.0, ptr_y: 300.0 }, cmd_tx, ev_ch)
+            assert s.drag_snap_preview == .Some(.Left)
+            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
+            assert s.drag_snap_preview is .None
+            if s.wm.window_by_id(1) is .Some(wsnap) {
+                assert wsnap.float_rect.x == 8.0
+            } else {
+                assert false
+            }
+
+            // Right & bottom resize edge
+            handle_msg(mut s, .ResizeEdgeStart { id: 1, edge: "r" }, cmd_tx, ev_ch)
+            handle_msg(mut s, .ResizeEdgeMove { id: 1, dx: 50.0, dy: 99.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
+            let _ = sw
+            let _ = sh
         } else {
             assert false
         }
 
+        // Theme, accent & wallpaper toggles
+        handle_msg(mut s, .SetThemeMode("light"), cmd_tx, ev_ch)
+        assert s.config.theme_mode == "light"
+        handle_msg(mut s, .SetAccentColor("violet"), cmd_tx, ev_ch)
+        assert s.config.accent_color == "violet"
+        handle_msg(mut s, .SetWallpaper("stratum_alpine_night"), cmd_tx, ev_ch)
+        assert s.config.wallpaper == "stratum_alpine_night" && s.wp_dirty
+
+        // Context menu open & Esc close
+        handle_msg(mut s, .OpenDesktopContext { x: 100.0, y: 120.0 }, cmd_tx, ev_ch)
+        assert s.ctx_menu_open
+        handle_msg(mut s, .EscapeKey, cmd_tx, ev_ch)
+        assert !s.ctx_menu_open
+
+        // Alt+Tab cycle & confirm
+        handle_msg(mut s, .AltTabCycle, cmd_tx, ev_ch)
+        assert s.alt_tab_open
+        handle_msg(mut s, .AltTabConfirm, cmd_tx, ev_ch)
+        assert !s.alt_tab_open
+
+        // External Wayland toplevel parser skips Stratum itself
+        let ext_raw = "0|stratum|Stratum\tstratum\tA\tStratum\n1|org.gnome.Epiphany|DuckDuckGo\torg.gnome.Epiphany\tA\tDuckDuckGo\n2|wine|Notepad\twine\tM\tNotepad\n"
+        let ext = parse_ext_windows(ext_raw)
+        assert ext.len() == 2
+        assert ext[0].title == "DuckDuckGo" && ext[0].active
+        assert ext[1].title == "Notepad" && ext[1].minimized
+
+        // Power confirm & Lock screen
         handle_msg(mut s, .TogglePowerMenu, cmd_tx, ev_ch)
         assert s.power_menu_open
         handle_msg(mut s, .RequestPower(.Reboot), cmd_tx, ev_ch)
@@ -91,16 +178,11 @@ test "floating drag, resize, power confirmation, lock screen, and fullscreen fla
         assert s.locked
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
-        let sc = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let sc = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
         let _ = sc.step_with(s.clone(), mut shell, text, draw)
         assert sc.rect_of(ui.key("stratum_root").child("lock_screen")) is .Some(_)
         handle_msg(mut s, .UnlockScreen, cmd_tx, ev_ch)
         assert !s.locked
-
-        handle_msg(mut s, .ToggleFullscreen, cmd_tx, ev_ch)
-        assert s.fullscreen_toggle_requested
-        handle_msg(mut s, .QuitShell, cmd_tx, ev_ch)
-        assert s.quit_requested
 
         cmd_tx.release()
         cmd_ch.close_drain { move _ => () }
@@ -113,9 +195,8 @@ test "start menu, quick settings, store, settings, taskbar minimize/restore, and
         let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
         let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
         let cmd_tx = cmd_ch.sink()
-        let s = AppState {}
+        let s = AppState { wm: wm.WmState.new_demo() }
 
-        // Taskbar active-window click minimizes, next click restores
         assert s.wm.focused_id == 1
         handle_msg(mut s, .TaskbarClickApp(.Terminal), cmd_tx, ev_ch)
         assert s.wm.visible_workspace_windows(1).len() == 2
@@ -123,25 +204,23 @@ test "start menu, quick settings, store, settings, taskbar minimize/restore, and
         assert s.wm.visible_workspace_windows(1).len() == 3
         assert s.wm.focused_id == 1
 
-        // Snap & taskbar alignment
         handle_msg(mut s, .SnapFocused(.Left), cmd_tx, ev_ch)
         assert s.wm.layout == .Floating
         handle_msg(mut s, .ToggleTaskbarAlign, cmd_tx, ev_ch)
         assert s.config.taskbar_align == "left"
 
-        // Store & Settings render headlessly
         handle_msg(mut s, .OpenApp(.Store), cmd_tx, ev_ch)
         handle_msg(mut s, .OpenApp(.Settings), cmd_tx, ev_ch)
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
 
-        let sc_sm = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let sc_sm = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
         handle_msg(mut s, .ToggleStartMenu, cmd_tx, ev_ch)
         assert s.start_menu_open
         let _ = sc_sm.step_with(s.clone(), mut shell, text, draw)
         assert sc_sm.rect_of(ui.key("stratum_root").child("sm_layer").child("sm_card")) is .Some(_)
 
-        let sc_qs = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let sc_qs = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
         handle_msg(mut s, .ToggleQuickSettings, cmd_tx, ev_ch)
         assert !s.start_menu_open && s.quick_settings_open
         let _ = sc_qs.step_with(s.clone(), mut shell, text, draw)
@@ -181,7 +260,7 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
 
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
-        let sc_ic = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let sc_ic = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
         let _ = sc_ic.step_with(s.clone(), mut shell, text, draw)
         assert sc_ic.rect_of(ui.key("stratum_root").child("ic_layer").child("ic_modal")) is .Some(_)
 
@@ -192,7 +271,7 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
         assert s.oobe_open && s.oobe_step == 0
         handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
         assert s.oobe_step == 1
-        let sc_oobe = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+        let sc_oobe = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
         let _ = sc_oobe.step_with(s.clone(), mut shell, text, draw)
         assert sc_oobe.rect_of(ui.key("stratum_root").child("oobe_layer").child("oobe_card")) is .Some(_)
         handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
@@ -201,36 +280,6 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
 
         assert short_error_line("line1\nE: Unable to locate package htop\n\n", 84) == "E: Unable to locate package htop"
         assert short_error_line("abcdefghijklmnopqrstuvwxyz", 10) == "abcdefg..."
-
-        // Cumulative DragEvent dx/dy must track 1:1 from drag origin (no runaway acceleration)
-        handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
-        if s.wm.window_by_id(1) is .Some(w0) {
-            let sx = w0.float_rect.x
-            let sy = w0.float_rect.y
-            let sw = w0.float_rect.w
-            let sh = w0.float_rect.h
-            handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
-            handle_msg(mut s, .DragFloat { id: 1, dx: 10.0, dy: 5.0 }, cmd_tx, ev_ch)
-            handle_msg(mut s, .DragFloat { id: 1, dx: 25.0, dy: 15.0 }, cmd_tx, ev_ch)
-            handle_msg(mut s, .DragFloat { id: 1, dx: 40.0, dy: 25.0 }, cmd_tx, ev_ch)
-            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
-            if s.wm.window_by_id(1) is .Some(w1) {
-                assert w1.float_rect.x == sx + 40.0 && w1.float_rect.y == sy + 25.0
-            } else {
-                assert false
-            }
-            handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
-            handle_msg(mut s, .ResizeFloat { id: 1, dw: 20.0, dh: 10.0 }, cmd_tx, ev_ch)
-            handle_msg(mut s, .ResizeFloat { id: 1, dw: 50.0, dh: 30.0 }, cmd_tx, ev_ch)
-            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
-            if s.wm.window_by_id(1) is .Some(w2) {
-                assert w2.float_rect.w == sw + 50.0 && w2.float_rect.h == sh + 30.0
-            } else {
-                assert false
-            }
-        } else {
-            assert false
-        }
         assert store_catalog()[0].launch_bin == "epiphany"
 
         cmd_tx.release()

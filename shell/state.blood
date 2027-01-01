@@ -1,5 +1,6 @@
-/// Runtime state, background worker (real shell commands + live telemetry),
-/// real filesystem & editor actions, config persistence, and command palette for Stratum.
+/// Runtime state, background worker (real shell commands + live telemetry + Wayland toplevel bridge),
+/// desktop icons, Dark/Light & wallpaper state, Snap Layouts, real filesystem & editor actions,
+/// config persistence, and command palette for StratumOS 0.5.0.
 namespace shell
 
 @derive(Eq, Copy)
@@ -48,6 +49,53 @@ pub struct PartInfo {
     pub size: str = "",
     pub fstype: str = "",
     pub label: str = "",
+}
+
+pub struct DesktopItem {
+    pub key: str = "",
+    pub label: str = "",
+    pub kind: str = "app",
+    pub path: str = "",
+    pub app_kind: Option<wm.AppKind> = .None,
+}
+
+pub struct ExtWindow {
+    pub key: str = "",
+    pub app_id: str = "",
+    pub title: str = "",
+    pub active: bool = false,
+    pub minimized: bool = false,
+}
+
+pub fn parse_ext_windows(raw: str) -> Vec<ExtWindow> {
+    let out: Vec<ExtWindow> = []
+    for line in raw.split("\n") {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let cols = t.split("\t")
+        if cols.len() < 4 { continue }
+        let key = cols[0].trim().clone()
+        let app_id = cols[1].trim().clone()
+        let flags = cols[2].trim().clone()
+        let title = cols[3].trim().clone()
+        if key.is_empty() { continue }
+        let low_app = app_id.lower()
+        let low_title = title.lower()
+        if low_app == "stratum" || low_title == "stratum" { continue }
+        let display_title = if title.is_empty() {
+            if app_id.is_empty() { "App" } else { app_id.clone() }
+        } else {
+            title
+        }
+        out.push(ExtWindow {
+            key,
+            app_id,
+            title: display_title,
+            active: flags.contains("A"),
+            minimized: flags.contains("M"),
+        })
+    }
+    out
 }
 
 fn extract_lsblk_kv(line: str, key: str) -> str {
@@ -161,6 +209,8 @@ pub enum WorkerCmd {
     RunCommand { cwd: str, cmd: str },
     RefreshSys,
     RefreshHw,
+    RefreshExtWindows,
+    ExtWindowAction { action: str, key: str },
     SetVolume { pct: i32 },
     ToggleMute,
     ConnectWifi { ssid: str, password: str },
@@ -184,6 +234,7 @@ pub enum WorkerEvent {
     CommandDone { cmd: str, output: str, ok: bool, new_cwd: str },
     SysUpdated { snap: hal.SysSnapshot },
     HwUpdated { vol_pct: i32, muted: bool, net_status: str, wifi_list: Vec<WifiNet>, wine_ready: bool, installed_store: Vec<str> },
+    ExtWindowsUpdated { windows: Vec<ExtWindow> },
     WifiResult { ok: bool, message: str },
     StoreInstallDone { id: str, name: str, ok: bool, summary: str },
     ExeLaunched { name: str, ok: bool, detail: str },
@@ -195,6 +246,7 @@ pub enum PaletteAction {
     OpenApp(wm.AppKind),
     EditConfig,
     ToggleLayout,
+    ToggleThemeMode,
     ToggleFullscreen,
     LockScreen,
     OpenPowerMenu,
@@ -212,6 +264,7 @@ pub struct PaletteItem {
 pub enum Msg {
     Noop,
     PollWorker,
+    SetStageSize { w: f32, h: f32 },
     OpenApp(wm.AppKind),
     CloseWindow(u64),
     FocusWindow(u64),
@@ -220,15 +273,44 @@ pub enum Msg {
     MinimizeWindow(u64),
     TaskbarClickApp(wm.AppKind),
     SnapFocused(wm.SnapSide),
+    ToggleSnapMenu(u64),
+    ApplySnap { id: u64, side: wm.SnapSide },
     ToggleTaskbarAlign,
     SwitchWorkspace(u64),
     MoveFocusedToWs(u64),
     ToggleLayout,
+    // Theme & Wallpapers
+    SetThemeMode(str),
+    ToggleThemeMode,
+    SetAccentColor(str),
+    SetWallpaper(str),
+    SetCustomWpInput { value: str },
+    ApplyCustomWallpaper,
+    // Desktop Icons & Context Menu
+    DesktopSelect(str),
+    DesktopOpen(str),
+    DesktopRefresh,
+    DesktopNewFolder,
+    DesktopOpenTerminalHere,
+    OpenDesktopContext { x: f32, y: f32 },
+    CloseDesktopContext,
+    // Drag & Resize
     NudgeFloat { id: u64, dx: f32, dy: f32 },
     DragFloatStart(u64),
     DragFloat { id: u64, dx: f32, dy: f32 },
+    DragFloatMove { id: u64, dx: f32, dy: f32, ptr_x: f32, ptr_y: f32 },
     ResizeFloat { id: u64, dw: f32, dh: f32 },
+    ResizeEdgeStart { id: u64, edge: str },
+    ResizeEdgeMove { id: u64, dx: f32, dy: f32 },
     DragFloatEnd,
+    // Alt+Tab Switcher
+    AltTabCycle,
+    AltTabSelect(u64),
+    AltTabConfirm,
+    CloseAltTab,
+    // External Wayland Windows
+    ClickExtWindow(str),
+    CloseExtWindow(str),
     // Start Menu & Quick Settings
     ToggleStartMenu,
     CloseStartMenu,
@@ -320,6 +402,28 @@ pub struct AppState {
     pub toast: str = "",
     pub fonts_loaded: bool = false,
     pub poll_tick: u64 = 0,
+    pub stage_w: f32 = 1360.0,
+    pub stage_h: f32 = 792.0,
+    // Wallpaper
+    pub wp_tex: ui.ImageId = ui.ImageId.none(),
+    pub wp_dirty: bool = false,
+    pub wallpapers_dir: str = "wallpapers",
+    pub custom_wp_input: str = "",
+    // Desktop Icons & Context Menu
+    pub desktop_items: Vec<DesktopItem> = [],
+    pub desktop_selected: str = "",
+    pub ctx_menu_open: bool = false,
+    pub ctx_x: f32 = 0.0,
+    pub ctx_y: f32 = 0.0,
+    // Snap Layouts & Alt+Tab
+    pub snap_menu_win: u64 = 0,
+    pub drag_snap_preview: Option<wm.SnapSide> = .None,
+    pub resize_edge: str = "",
+    pub alt_tab_open: bool = false,
+    pub alt_tab_idx: u64 = 0,
+    // External Wayland Windows
+    pub ext_windows: Vec<ExtWindow> = [],
+    pub has_toplevel_helper: bool = false,
     // Terminal
     pub term_cwd: str = "",
     pub term_input: str = "",
@@ -432,6 +536,37 @@ pub fn save_config(path: str, cfg: wm.StratumConfig) needs { std.sys.Fs, std.sys
     }
 }
 
+pub fn scan_desktop_items(home: str) -> Vec<DesktopItem> needs { std.sys.Fs } {
+    let items: Vec<DesktopItem> = [
+        DesktopItem { key: "app_files", label: "Files", kind: "app", path: "", app_kind: .Some(.Files) },
+        DesktopItem { key: "app_term", label: "Terminal", kind: "app", path: "", app_kind: .Some(.Terminal) },
+        DesktopItem { key: "app_store", label: "Store", kind: "app", path: "", app_kind: .Some(.Store) },
+        DesktopItem { key: "app_settings", label: "Settings", kind: "app", path: "", app_kind: .Some(.Settings) },
+    ]
+    let is_live = try { std.sys.Fs.exists("/run/live/medium")? } catch { _ => false }
+    if is_live {
+        items.push(DesktopItem { key: "app_install", label: "Install OS", kind: "app", path: "", app_kind: .Some(.Installer) })
+    }
+    let desktop_dir = std.path.join(home, "Desktop")
+    let raw = try { std.sys.Fs.list(desktop_dir)? } catch { _ => return items }
+    let added: u64 = 0
+    for e in raw {
+        if added >= 12 { break }
+        if e.name.starts_with(".") { continue }
+        let full = std.path.join(desktop_dir, e.name)
+        let is_dir = e.kind is .Dir
+        items.push(DesktopItem {
+            key: "fs_${e.name}",
+            label: e.name.clone(),
+            kind: if is_dir { "dir" } else { "file" },
+            path: full,
+            app_kind: .None,
+        })
+        added += 1
+    }
+    items
+}
+
 pub fn list_directory(dir: str) -> Result<Vec<FileEntry>, str> needs { std.sys.Fs } {
     let raw = try { std.sys.Fs.list(dir)? } catch { _ => return .Err("Cannot read directory: ${dir}") }
     let dirs: Vec<FileEntry> = []
@@ -479,10 +614,11 @@ pub fn format_size(bytes: u64) -> str {
 pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
     let cfg_path = config_file_path()
     let cfg = load_config(cfg_path)
+    let home = home_dir()
     let start_dir = if !cfg.start_dir.trim().is_empty() {
         cfg.start_dir.trim().clone()
     } else {
-        home_dir()
+        home.clone()
     }
     let wms = wm.WmState.new_default()
     wms.layout = wm.parse_layout(cfg.layout)
@@ -490,10 +626,10 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.4.2 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "StratumOS 0.5.0 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
-    let oobe_sentinel = std.path.join(std.path.join(std.path.join(home_dir(), ".config"), "stratum"), "first-boot")
+    let oobe_sentinel = std.path.join(std.path.join(std.path.join(home, ".config"), "stratum"), "first-boot")
     let oobe_open = try { std.sys.Fs.exists(oobe_sentinel)? } catch { _ => false }
     let f_entries = match list_directory(start_dir) {
         .Ok(es) => es,
@@ -503,11 +639,15 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
         .Ok(_) => "",
         .Err(e) => e,
     }
+    let d_items = scan_desktop_items(home)
+    let custom_in = cfg.custom_wallpaper_path.clone()
     AppState {
         wm: move wms,
         config: move cfg,
         config_path: cfg_path,
         sys: move snap,
+        custom_wp_input: custom_in,
+        desktop_items: move d_items,
         term_cwd: start_dir.clone(),
         term_lines: move lines,
         files_dir: start_dir,
@@ -544,6 +684,11 @@ pub fn ensure_app_window(mut s: AppState, kind: wm.AppKind) {
     let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
     for id in ws_ids {
         if s.wm.window_by_id(id) is .Some(w) && w.kind == kind {
+            for i in 0..s.wm.windows.len() {
+                if s.wm.windows[i].id == id {
+                    s.wm.windows[i].minimized = false
+                }
+            }
             s.wm.focus_window(id)
             return
         }
@@ -574,6 +719,7 @@ pub fn save_editor_file(mut s: AppState) needs { std.sys.Fs, std.sys.Stdio } {
         if s.editor_path == s.config_path {
             s.config = load_config(s.config_path)
             s.wm.layout = wm.parse_layout(s.config.layout)
+            s.wp_dirty = true
         }
     } catch {
         _ => {
@@ -591,8 +737,9 @@ pub fn palette_items(s: AppState) -> Vec<PaletteItem> {
         PaletteItem { label: "Open Editor", detail: "Text", action: .OpenApp(.Editor) },
         PaletteItem { label: "Open Monitor", detail: "CPU / RAM / Procs", action: .OpenApp(.Monitor) },
         PaletteItem { label: "Open Store", detail: "1-click apps", action: .OpenApp(.Store) },
-        PaletteItem { label: "Open Settings", detail: "System / Wine", action: .OpenApp(.Settings) },
+        PaletteItem { label: "Open Settings", detail: "Personalize / Wine", action: .OpenApp(.Settings) },
         PaletteItem { label: "Install StratumOS to Disk", detail: "SSD / NVMe / Dual-Boot", action: .OpenApp(.Installer) },
+        PaletteItem { label: "Switch Dark / Light Theme", detail: "Appearance", action: .ToggleThemeMode },
         PaletteItem { label: "Edit config.json", detail: "Stratum config", action: .EditConfig },
         PaletteItem { label: "Toggle Tiling / Floating", detail: "Alt+T", action: .ToggleLayout },
         PaletteItem { label: "Toggle Fullscreen", detail: "F11", action: .ToggleFullscreen },
@@ -643,6 +790,29 @@ fn persist_layout_and_ws(mut s: AppState) needs { std.sys.Fs, std.sys.Stdio } {
     save_config(s.config_path, s.config)
 }
 
+fn open_desktop_item(mut s: AppState, key: str, cmd_tx: std.sync.Sink<WorkerCmd>) needs { std.sys.Fs, std.Log } {
+    for item in s.desktop_items {
+        if item.key == key {
+            if item.app_kind is .Some(kind) {
+                ensure_app_window(mut s, kind)
+                std.Log.info("desktop opened app", [.Str("app", wm.app_title(kind))])
+            } else if item.kind == "dir" {
+                refresh_files(mut s, item.path.clone())
+                ensure_app_window(mut s, .Files)
+            } else {
+                let low = item.label.lower()
+                if low.ends_with(".exe") || low.ends_with(".msi") {
+                    let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: item.path.clone() })
+                    s.toast = "Launching Windows app: ${item.label}..."
+                } else {
+                    open_file_in_editor(mut s, item.path.clone())
+                }
+            }
+            return
+        }
+    }
+}
+
 fn run_palette_action(
     mut s: AppState,
     move act: PaletteAction,
@@ -667,6 +837,11 @@ fn run_palette_action(
             persist_layout_and_ws(mut s)
             s.toast = "Layout: ${wm.layout_name(mode)}"
             std.Log.info("layout toggled", [.Str("mode", wm.layout_name(mode))])
+        }
+        .ToggleThemeMode => {
+            s.config.theme_mode = if s.config.theme_mode == "light" { "dark" } else { "light" }
+            save_config(s.config_path, s.config)
+            s.toast = "Theme: ${s.config.theme_mode}"
         }
         .ToggleFullscreen => {
             s.fullscreen_toggle_requested = true
@@ -706,10 +881,19 @@ pub fn handle_msg(
 ) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.Log, hal.HalFfi } {
     match move msg {
         .Noop => ()
+        .SetStageSize { w, h } => {
+            if w > 300.0 && h > 200.0 {
+                s.stage_w = w
+                s.stage_h = h
+            }
+        }
         .PollWorker => {
             s.poll_tick += 1
             if s.poll_tick % 12 == 0 {
                 s.sys = hal.read_snapshot()
+            }
+            if s.has_toplevel_helper && s.poll_tick % 5 == 0 {
+                let _ = cmd_tx.try_send(WorkerCmd.RefreshExtWindows)
             }
             let drained: u64 = 0
             while drained < 16 {
@@ -737,6 +921,9 @@ pub fn handle_msg(
                                 s.store_installed.push(id.clone())
                             }
                         }
+                    }
+                    .ExtWindowsUpdated { windows } => {
+                        s.ext_windows = move windows
                     }
                     .WifiResult { ok, message } => {
                         s.toast = message
@@ -775,20 +962,36 @@ pub fn handle_msg(
         }
         .OpenApp(kind) => {
             s.start_menu_open = false
+            s.ctx_menu_open = false
+            s.snap_menu_win = 0
             ensure_app_window(mut s, kind)
             std.Log.info("window opened", [.Str("app", wm.app_title(kind))])
         }
         .CloseWindow(id) => {
+            if s.snap_menu_win == id { s.snap_menu_win = 0 }
             let _ = s.wm.close_window(id)
         }
-        .FocusWindow(id) => s.wm.focus_window(id)
+        .FocusWindow(id) => {
+            s.ctx_menu_open = false
+            s.snap_menu_win = 0
+            s.wm.focus_window(id)
+        }
         .FocusNext => s.wm.focus_next()
-        .ToggleMaximize(id) => s.wm.toggle_maximize(id)
-        .MinimizeWindow(id) => s.wm.toggle_minimize(id)
+        .ToggleMaximize(id) => {
+            s.snap_menu_win = 0
+            s.wm.toggle_maximize(id)
+        }
+        .MinimizeWindow(id) => {
+            if s.snap_menu_win == id { s.snap_menu_win = 0 }
+            s.wm.toggle_minimize(id)
+        }
         .TaskbarClickApp(kind) => {
             s.start_menu_open = false
             s.quick_settings_open = false
             s.power_menu_open = false
+            s.ctx_menu_open = false
+            s.snap_menu_win = 0
+            s.alt_tab_open = false
             let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
             for id in ws_ids {
                 if s.wm.window_by_id(id) is .Some(w) && w.kind == kind {
@@ -810,14 +1013,211 @@ pub fn handle_msg(
         }
         .SnapFocused(side) => {
             if s.wm.focused_id != 0 {
-                s.wm.snap_float(s.wm.focused_id, side, 1264.0, 736.0)
+                s.wm.snap_float(s.wm.focused_id, side, s.stage_w, s.stage_h)
                 persist_layout_and_ws(mut s)
             }
+        }
+        .ToggleSnapMenu(id) => {
+            s.snap_menu_win = if s.snap_menu_win == id { 0 } else { id }
+            s.ctx_menu_open = false
+        }
+        .ApplySnap { id, side } => {
+            s.snap_menu_win = 0
+            if side == .Full {
+                for i in 0..s.wm.windows.len() {
+                    if s.wm.windows[i].id == id {
+                        s.wm.windows[i].minimized = false
+                        s.wm.windows[i].maximized = true
+                    }
+                }
+                s.wm.focus_window(id)
+            } else {
+                s.wm.snap_float(id, side, s.stage_w, s.stage_h)
+            }
+            persist_layout_and_ws(mut s)
         }
         .ToggleTaskbarAlign => {
             s.config.taskbar_align = if s.config.taskbar_align == "left" { "center" } else { "left" }
             save_config(s.config_path, s.config)
             s.toast = "Taskbar: ${s.config.taskbar_align}"
+        }
+        // Theme & Wallpapers
+        .SetThemeMode(mode) => {
+            s.config.theme_mode = if mode == "light" { "light" } else { "dark" }
+            save_config(s.config_path, s.config)
+            s.toast = "Theme: ${s.config.theme_mode}"
+        }
+        .ToggleThemeMode => {
+            s.ctx_menu_open = false
+            s.config.theme_mode = if s.config.theme_mode == "light" { "dark" } else { "light" }
+            save_config(s.config_path, s.config)
+            s.toast = "Theme: ${s.config.theme_mode}"
+        }
+        .SetAccentColor(acc) => {
+            s.config.accent_color = move acc
+            save_config(s.config_path, s.config)
+            s.toast = "Accent: ${s.config.accent_color}"
+        }
+        .SetWallpaper(key) => {
+            s.config.wallpaper = move key
+            s.wp_dirty = true
+            save_config(s.config_path, s.config)
+            s.toast = "Wallpaper updated"
+        }
+        .SetCustomWpInput { value } => {
+            s.custom_wp_input = move value
+        }
+        .ApplyCustomWallpaper => {
+            let path = s.custom_wp_input.trim().clone()
+            if path.is_empty() {
+                s.toast = "Enter a PNG or JPG image path"
+                return
+            }
+            if !(try { std.sys.Fs.exists(path)? } catch { _ => false }) {
+                s.toast = "Image not found: ${short_error_line(path, 52)}"
+                return
+            }
+            s.config.custom_wallpaper_path = path
+            s.config.wallpaper = "custom"
+            s.wp_dirty = true
+            save_config(s.config_path, s.config)
+            s.toast = "Custom wallpaper applied"
+        }
+        // Desktop Icons & Context Menu
+        .DesktopSelect(key) => {
+            s.desktop_selected = move key
+            s.ctx_menu_open = false
+            s.snap_menu_win = 0
+            s.start_menu_open = false
+            s.quick_settings_open = false
+        }
+        .DesktopOpen(key) => {
+            s.desktop_selected = key.clone()
+            s.ctx_menu_open = false
+            open_desktop_item(mut s, key, cmd_tx)
+        }
+        .DesktopRefresh => {
+            s.ctx_menu_open = false
+            s.desktop_items = scan_desktop_items(home_dir())
+            s.toast = "Desktop refreshed"
+        }
+        .DesktopNewFolder => {
+            s.ctx_menu_open = false
+            let ddir = std.path.join(home_dir(), "Desktop")
+            let _ = try { std.sys.Fs.make_dir_all(ddir)? } catch { _ => () }
+            let idx: u64 = 1
+            while idx < 50 {
+                let name = if idx == 1 { "New Folder" } else { "New Folder ${idx}" }
+                let cand = std.path.join(ddir, name)
+                let exists = try { std.sys.Fs.exists(cand)? } catch { _ => false }
+                if !exists {
+                    try {
+                        std.sys.Fs.make_dir_all(cand)?
+                        s.toast = "Created ${name}"
+                    } catch {
+                        _ => s.toast = "Failed to create folder"
+                    }
+                    s.desktop_items = scan_desktop_items(home_dir())
+                    return
+                }
+                idx += 1
+            }
+        }
+        .DesktopOpenTerminalHere => {
+            s.ctx_menu_open = false
+            let ddir = std.path.join(home_dir(), "Desktop")
+            let _ = try { std.sys.Fs.make_dir_all(ddir)? } catch { _ => () }
+            s.term_cwd = ddir
+            ensure_app_window(mut s, .Terminal)
+        }
+        .OpenDesktopContext { x, y } => {
+            let max_x = if s.stage_w > 224.0 { s.stage_w - 224.0 } else { 0.0 }
+            let max_y = if s.stage_h > 250.0 { s.stage_h - 250.0 } else { 0.0 }
+            let cx = if x < 8.0 { 8.0 } else if x > max_x { max_x } else { x }
+            let cy = if y < 8.0 { 8.0 } else if y > max_y { max_y } else { y }
+            s.ctx_x = cx
+            s.ctx_y = cy
+            s.ctx_menu_open = true
+            s.start_menu_open = false
+            s.quick_settings_open = false
+            s.snap_menu_win = 0
+        }
+        .CloseDesktopContext => {
+            s.ctx_menu_open = false
+        }
+        // Alt+Tab Switcher
+        .AltTabCycle => {
+            let total = s.wm.windows.len() + s.ext_windows.len()
+            if total == 0 {
+                s.alt_tab_open = false
+                return
+            }
+            if !s.alt_tab_open {
+                s.alt_tab_open = true
+                s.alt_tab_idx = if total > 1 { 1 } else { 0 }
+            } else {
+                s.alt_tab_idx = (s.alt_tab_idx + 1) % total
+            }
+        }
+        .AltTabSelect(idx) => {
+            s.alt_tab_idx = idx
+            let n_int = s.wm.windows.len()
+            if idx < n_int {
+                let wid = s.wm.windows[idx].id
+                for i in 0..s.wm.windows.len() {
+                    if s.wm.windows[i].id == wid {
+                        s.wm.windows[i].minimized = false
+                    }
+                }
+                s.wm.focus_window(wid)
+            } else {
+                let eidx = idx - n_int
+                if eidx < s.ext_windows.len() {
+                    let key = s.ext_windows[eidx].key.clone()
+                    let _ = cmd_tx.try_send(WorkerCmd.ExtWindowAction { action: "activate", key })
+                }
+            }
+            s.alt_tab_open = false
+        }
+        .AltTabConfirm => {
+            if !s.alt_tab_open { return }
+            let idx = s.alt_tab_idx
+            let n_int = s.wm.windows.len()
+            if idx < n_int {
+                let wid = s.wm.windows[idx].id
+                for i in 0..s.wm.windows.len() {
+                    if s.wm.windows[i].id == wid {
+                        s.wm.windows[i].minimized = false
+                    }
+                }
+                s.wm.focus_window(wid)
+            } else {
+                let eidx = idx - n_int
+                if eidx < s.ext_windows.len() {
+                    let key = s.ext_windows[eidx].key.clone()
+                    let _ = cmd_tx.try_send(WorkerCmd.ExtWindowAction { action: "activate", key })
+                }
+            }
+            s.alt_tab_open = false
+        }
+        .CloseAltTab => {
+            s.alt_tab_open = false
+        }
+        // External Wayland Windows
+        .ClickExtWindow(key) => {
+            s.start_menu_open = false
+            s.quick_settings_open = false
+            s.ctx_menu_open = false
+            let act = "activate"
+            for ew in s.ext_windows {
+                if ew.key == key && ew.active && !ew.minimized {
+                    act = "minimize"
+                }
+            }
+            let _ = cmd_tx.try_send(WorkerCmd.ExtWindowAction { action: act, key })
+        }
+        .CloseExtWindow(key) => {
+            let _ = cmd_tx.try_send(WorkerCmd.ExtWindowAction { action: "close", key })
         }
         .ToggleStartMenu => {
             s.start_menu_open = !s.start_menu_open
@@ -825,6 +1225,8 @@ pub fn handle_msg(
                 s.quick_settings_open = false
                 s.power_menu_open = false
                 s.palette_open = false
+                s.ctx_menu_open = false
+                s.snap_menu_win = 0
                 s.start_query = ""
             }
         }
@@ -841,6 +1243,8 @@ pub fn handle_msg(
                 s.start_menu_open = false
                 s.power_menu_open = false
                 s.palette_open = false
+                s.ctx_menu_open = false
+                s.snap_menu_win = 0
                 let _ = cmd_tx.try_send(WorkerCmd.RefreshHw)
             }
         }
@@ -1011,41 +1415,90 @@ pub fn handle_msg(
             persist_layout_and_ws(mut s)
         }
         .ToggleLayout => {
+            s.ctx_menu_open = false
             let mode = s.wm.toggle_layout()
             persist_layout_and_ws(mut s)
             s.toast = "Layout: ${wm.layout_name(mode)}"
             std.Log.info("layout toggled", [.Str("mode", wm.layout_name(mode))])
         }
         .NudgeFloat { id, dx, dy } => {
-            s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
+            s.wm.nudge_float(id, dx, dy, s.stage_w, s.stage_h)
         }
         .DragFloatStart(id) => {
+            s.snap_menu_win = 0
+            s.ctx_menu_open = false
             s.wm.focus_window(id)
             if s.wm.window_by_id(id) is .Some(w) {
                 s.drag_origin_id = id
                 s.drag_origin_rect = w.float_rect
+                s.resize_edge = ""
             }
         }
         .DragFloat { id, dx, dy } => {
             if s.drag_origin_id == id {
                 let o = s.drag_origin_rect
-                s.wm.set_float_rect(id, wm.WinRect { x: o.x + dx, y: o.y + dy, w: o.w, h: o.h }, 1264.0, 736.0)
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x + dx, y: o.y + dy, w: o.w, h: o.h }, s.stage_w, s.stage_h)
             } else {
                 s.wm.focus_window(id)
-                s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
+                s.wm.nudge_float(id, dx, dy, s.stage_w, s.stage_h)
             }
+        }
+        .DragFloatMove { id, dx, dy, ptr_x, ptr_y } => {
+            if s.drag_origin_id == id {
+                let o = s.drag_origin_rect
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x + dx, y: o.y + dy, w: o.w, h: o.h }, s.stage_w, s.stage_h)
+            } else {
+                s.wm.focus_window(id)
+                s.wm.nudge_float(id, dx, dy, s.stage_w, s.stage_h)
+            }
+            s.drag_snap_preview = wm.detect_edge_snap(ptr_x, ptr_y, s.stage_w, s.stage_h)
         }
         .ResizeFloat { id, dw, dh } => {
             if s.drag_origin_id == id {
                 let o = s.drag_origin_rect
-                s.wm.set_float_rect(id, wm.WinRect { x: o.x, y: o.y, w: o.w + dw, h: o.h + dh }, 1264.0, 736.0)
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x, y: o.y, w: o.w + dw, h: o.h + dh }, s.stage_w, s.stage_h)
             } else {
                 s.wm.focus_window(id)
-                s.wm.resize_float(id, dw, dh, 1264.0, 736.0)
+                s.wm.resize_float(id, dw, dh, s.stage_w, s.stage_h)
+            }
+        }
+        .ResizeEdgeStart { id, edge } => {
+            s.snap_menu_win = 0
+            s.ctx_menu_open = false
+            s.wm.focus_window(id)
+            if s.wm.window_by_id(id) is .Some(w) {
+                s.drag_origin_id = id
+                s.drag_origin_rect = w.float_rect
+                s.resize_edge = move edge
+            }
+        }
+        .ResizeEdgeMove { id, dx, dy } => {
+            if s.drag_origin_id == id {
+                let o = s.drag_origin_rect
+                let next_w = if s.resize_edge == "b" { o.w } else { o.w + dx }
+                let next_h = if s.resize_edge == "r" { o.h } else { o.h + dy }
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x, y: o.y, w: next_w, h: next_h }, s.stage_w, s.stage_h)
             }
         }
         .DragFloatEnd => {
+            if s.drag_snap_preview is .Some(side) && s.drag_origin_id != 0 {
+                let did = s.drag_origin_id
+                if side == .Full {
+                    for i in 0..s.wm.windows.len() {
+                        if s.wm.windows[i].id == did {
+                            s.wm.windows[i].minimized = false
+                            s.wm.windows[i].maximized = true
+                        }
+                    }
+                    s.wm.focus_window(did)
+                } else {
+                    s.wm.snap_float(did, side, s.stage_w, s.stage_h)
+                }
+                persist_layout_and_ws(mut s)
+            }
+            s.drag_snap_preview = .None
             s.drag_origin_id = 0
+            s.resize_edge = ""
         }
         .ToggleFullscreen => {
             s.power_menu_open = false
@@ -1058,6 +1511,7 @@ pub fn handle_msg(
                 s.palette_open = false
                 s.start_menu_open = false
                 s.quick_settings_open = false
+                s.ctx_menu_open = false
             }
         }
         .ClosePowerMenu => {
@@ -1254,6 +1708,9 @@ pub fn handle_msg(
             s.palette_open = !s.palette_open
             s.palette_query = ""
             s.palette_idx = 0
+            s.ctx_menu_open = false
+            s.snap_menu_win = 0
+            s.alt_tab_open = false
         }
         .ClosePalette => {
             s.palette_open = false
@@ -1284,6 +1741,12 @@ pub fn handle_msg(
                 s.inst_confirm_open = false
             } else if s.confirm_power is .Some(_) {
                 s.confirm_power = .None
+            } else if s.alt_tab_open {
+                s.alt_tab_open = false
+            } else if s.snap_menu_win != 0 {
+                s.snap_menu_win = 0
+            } else if s.ctx_menu_open {
+                s.ctx_menu_open = false
             } else if s.power_menu_open {
                 s.power_menu_open = false
             } else if s.quick_settings_open {
@@ -1432,6 +1895,18 @@ fn query_hw(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
     WorkerEvent.HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready: wine_ok, installed_store }
 }
 
+fn query_ext_windows(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
+    if is_win {
+        return WorkerEvent.ExtWindowsUpdated { windows: [] }
+    }
+    let (raw, ok) = run_quick("/usr/local/bin/stratum-toplevel", ["list"], 1_500_000_000u64)
+    if ok {
+        WorkerEvent.ExtWindowsUpdated { windows: parse_ext_windows(raw) }
+    } else {
+        WorkerEvent.ExtWindowsUpdated { windows: [] }
+    }
+}
+
 fn file_basename(path: str) -> str {
     let norm = path.replace("\\", "/")
     let parts = norm.split("/")
@@ -1451,6 +1926,15 @@ pub fn run_worker(
             .RefreshSys => ()
             .RefreshHw => {
                 let _ = ev_tx.try_send(query_hw(is_win))
+            }
+            .RefreshExtWindows => {
+                let _ = ev_tx.try_send(query_ext_windows(is_win))
+            }
+            .ExtWindowAction { action, key } => {
+                if !is_win {
+                    let _ = run_quick("/usr/local/bin/stratum-toplevel", [action, key], 2_000_000_000u64)
+                }
+                let _ = ev_tx.try_send(query_ext_windows(is_win))
             }
             .SetVolume { pct } => {
                 if !is_win {

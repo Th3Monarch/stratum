@@ -17,8 +17,25 @@ test "master-stack tiling computes exact non-overlapping rects" {
     assert r4[2].1.y + r4[2].1.h < r4[3].1.y
 }
 
+test "default state starts in clean floating desktop" {
+    let clean = WmState.new_default()
+    assert clean.layout == .Floating
+    assert clean.active_workspace == 1
+    assert clean.workspace_count(1) == 0
+    assert clean.focused_id == 0
+
+    let tid = clean.open_window(.Terminal)
+    assert clean.focused_id == tid
+    if clean.window_by_id(tid) is .Some(w) {
+        assert w.float_rect.x >= 140.0
+        assert w.float_rect.w == 720.0
+    } else {
+        assert false
+    }
+}
+
 test "workspaces, focus fallback, layout toggle, and float clamping" {
-    let s = WmState.new_default()
+    let s = WmState.new_demo()
     assert s.active_workspace == 1
     assert s.workspace_count(1) == 3
     assert s.focused_id == 1
@@ -45,24 +62,34 @@ test "workspaces, focus fallback, layout toggle, and float clamping" {
     assert s.active_workspace == 5
 }
 
-test "config JSON round-trip preserves layout, workspace, pins, and history" {
+test "config JSON round-trip preserves theme, accent, wallpaper, layout, pins, and history" {
     let cfg = StratumConfig {
-        layout: "floating",
+        layout: "tiling",
         active_workspace: 2,
         start_dir: "C:\\Users\\demo",
+        taskbar_align: "left",
+        theme_mode: "light",
+        accent_color: "emerald",
+        wallpaper: "stratum_bloom_light",
+        custom_wallpaper_path: "C:\\pics\\bg.png",
         pinned_programs: ["notepad", "calc"],
         term_history: ["dir", "blood --version"],
     }
     let encoded = std.json.encode<StratumConfig>(cfg)
     let decoded = try { std.json.decode<StratumConfig>(encoded)? } catch { _ => StratumConfig {} }
-    assert decoded.layout == "floating"
+    assert decoded.layout == "tiling"
     assert decoded.active_workspace == 2
+    assert decoded.taskbar_align == "left"
+    assert decoded.theme_mode == "light"
+    assert decoded.accent_color == "emerald"
+    assert decoded.wallpaper == "stratum_bloom_light"
+    assert decoded.custom_wallpaper_path == "C:\\pics\\bg.png"
     assert decoded.pinned_programs.len() == 2
     assert decoded.term_history.len() == 2
 }
 
 test "floating resize clamps min and max bounds and focus updates z-order" {
-    let s = WmState.new_default()
+    let s = WmState.new_demo()
     s.resize_float(1, -9999.0, -9999.0, 1280.0, 720.0)
     if s.window_by_id(1) is .Some(w) {
         assert w.float_rect.w == 280.0 && w.float_rect.h == 200.0
@@ -79,8 +106,8 @@ test "floating resize clamps min and max bounds and focus updates z-order" {
     assert s.windows[s.windows.len() - 1].id == 2
 }
 
-test "minimize, snap, Store/Settings kinds, and taskbar_align round-trip" {
-    let s = WmState.new_default()
+test "minimize, all 7 snap sides, edge snap detection, and Store/Settings kinds" {
+    let s = WmState.new_demo()
     let store_id = s.open_window(.Store)
     let set_id = s.open_window(.Settings)
     assert app_title(.Store) == "Store"
@@ -109,10 +136,23 @@ test "minimize, snap, Store/Settings kinds, and taskbar_align round-trip" {
         assert false
     }
 
-    let cfg = StratumConfig { taskbar_align: "left" }
-    let encoded = std.json.encode<StratumConfig>(cfg)
-    let decoded = try { std.json.decode<StratumConfig>(encoded)? } catch { _ => StratumConfig {} }
-    assert decoded.taskbar_align == "left"
+    let tl = snap_rect(.TopLeft, 1360.0, 780.0)
+    let tr = snap_rect(.TopRight, 1360.0, 780.0)
+    let bl = snap_rect(.BottomLeft, 1360.0, 780.0)
+    let br = snap_rect(.BottomRight, 1360.0, 780.0)
+    assert tl.x == 8.0 && tl.y == 8.0 && tl.w == 668.0 && tl.h == 378.0
+    assert tr.x == 684.0 && tr.y == 8.0
+    assert bl.x == 8.0 && bl.y == 394.0
+    assert br.x == 684.0 && br.y == 394.0
+
+    assert detect_edge_snap(5.0, 200.0, 1360.0, 780.0) == .Some(.Left)
+    assert detect_edge_snap(1355.0, 200.0, 1360.0, 780.0) == .Some(.Right)
+    assert detect_edge_snap(600.0, 5.0, 1360.0, 780.0) == .Some(.Full)
+    assert detect_edge_snap(5.0, 5.0, 1360.0, 780.0) == .Some(.TopLeft)
+    assert detect_edge_snap(1355.0, 5.0, 1360.0, 780.0) == .Some(.TopRight)
+    assert detect_edge_snap(5.0, 770.0, 1360.0, 780.0) == .Some(.BottomLeft)
+    assert detect_edge_snap(1355.0, 770.0, 1360.0, 780.0) == .Some(.BottomRight)
+    assert detect_edge_snap(600.0, 400.0, 1360.0, 780.0) is .None
 
     let inst_id = s.open_window(.Installer)
     assert app_title(.Installer) == "Install OS"

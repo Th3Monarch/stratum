@@ -7,7 +7,8 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BINARY="${REPO_ROOT}/dist/stratum"
 WGPU_LIB=""
 FONTS_DIR="${REPO_ROOT}/fonts"
-VERSION="0.4.2"
+WALLPAPERS_DIR="${REPO_ROOT}/wallpapers"
+VERSION="0.5.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -16,6 +17,7 @@ while [[ $# -gt 0 ]]; do
     --binary) BINARY="$2"; shift 2 ;;
     --wgpu-lib) WGPU_LIB="$2"; shift 2 ;;
     --fonts) FONTS_DIR="$2"; shift 2 ;;
+    --wallpapers) WALLPAPERS_DIR="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;
     --no-firmware) INCLUDE_FIRMWARE=0; shift ;;
@@ -168,8 +170,8 @@ if chroot "$ROOTFS" apt-cache show dxvk >/dev/null 2>&1; then
 fi
 chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PKGS[@]}"
 
-echo "==> [4/7] Installing Stratum binary, libwgpu_native.so, fonts, overlay & user session..."
-mkdir -p "$ROOTFS/opt/stratum/fonts" "$ROOTFS/opt/stratum/lib" "$ROOTFS/etc/ld.so.conf.d"
+echo "==> [4/7] Installing Stratum binary, libwgpu_native.so, fonts, wallpapers, toplevel bridge & overlay..."
+mkdir -p "$ROOTFS/opt/stratum/fonts" "$ROOTFS/opt/stratum/wallpapers" "$ROOTFS/opt/stratum/lib" "$ROOTFS/etc/ld.so.conf.d"
 cp "$BINARY" "$ROOTFS/opt/stratum/stratum"
 chmod 0755 "$ROOTFS/opt/stratum/stratum"
 cp "$WGPU_LIB" "$ROOTFS/opt/stratum/lib/libwgpu_native.so"
@@ -177,6 +179,24 @@ chmod 0755 "$ROOTFS/opt/stratum/lib/libwgpu_native.so"
 echo "/opt/stratum/lib" > "$ROOTFS/etc/ld.so.conf.d/stratum.conf"
 ln -sf /opt/stratum/stratum "$ROOTFS/usr/local/bin/stratum"
 cp -r --no-preserve=ownership "$FONTS_DIR"/. "$ROOTFS/opt/stratum/fonts/"
+if [[ -d "$WALLPAPERS_DIR" ]]; then
+  cp -r --no-preserve=ownership "$WALLPAPERS_DIR"/. "$ROOTFS/opt/stratum/wallpapers/"
+fi
+
+TOPLEVEL_SRC="${SCRIPT_DIR}/stratum-toplevel.c"
+TOPLEVEL_XML="${SCRIPT_DIR}/protocols/wlr-foreign-toplevel-management-unstable-v1.xml"
+if [[ -f "$TOPLEVEL_SRC" && -f "$TOPLEVEL_XML" ]]; then
+  echo "    Compiling Wayland wlr-foreign-toplevel bridge (stratum-toplevel)..."
+  PROTO_GEN="$WORK_DIR/proto-gen"
+  mkdir -p "$PROTO_GEN"
+  wayland-scanner client-header "$TOPLEVEL_XML" "$PROTO_GEN/wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+  wayland-scanner private-code "$TOPLEVEL_XML" "$PROTO_GEN/wlr-foreign-toplevel-management-unstable-v1-client-protocol.c"
+  CC_HOST="$(command -v clang-19 || command -v clang || command -v gcc)"
+  "$CC_HOST" -O2 -Wall -Wextra -I"$PROTO_GEN" \
+    "$TOPLEVEL_SRC" "$PROTO_GEN/wlr-foreign-toplevel-management-unstable-v1-client-protocol.c" \
+    -lwayland-client -o "$ROOTFS/usr/local/bin/stratum-toplevel"
+  chmod 0755 "$ROOTFS/usr/local/bin/stratum-toplevel"
+fi
 
 chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   if ! id -u stratum >/dev/null 2>&1; then
@@ -192,7 +212,7 @@ cp -r --no-preserve=ownership "$OVERLAY"/. "$ROOTFS/"
 chown -R root:root "$ROOTFS/etc" "$ROOTFS/usr/local/bin"
 chmod 0755 "$ROOTFS/etc/sudoers.d"
 chmod 0600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
-sed -i "s/0\.4\.2/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+sed -i "s/0\.5\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
 chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"
@@ -221,6 +241,16 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   echo "--- verifying sudoers ownership & passwordless sudo ---"
   su - stratum -c "sudo -n true"
   test -f /opt/stratum/fonts/geist-regular.ttf
+  test -f /opt/stratum/wallpapers/stratum_bloom_dark.jpg
+  if [[ -x /usr/local/bin/stratum-toplevel ]]; then
+    echo "--- ldd /usr/local/bin/stratum-toplevel ---"
+    ldd /usr/local/bin/stratum-toplevel
+    if ldd /usr/local/bin/stratum-toplevel | grep -q "not found"; then
+      echo "error: missing shared library for stratum-toplevel" >&2
+      exit 1
+    fi
+    /usr/local/bin/stratum-toplevel --help
+  fi
   command -v labwc >/dev/null
   command -v Xwayland >/dev/null
   (command -v wine64 >/dev/null || command -v wine >/dev/null)

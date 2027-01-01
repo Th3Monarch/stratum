@@ -1,4 +1,5 @@
-/// Matte graphite design system for Stratum. Strictly 2 font families: Geist + JetBrains Mono.
+/// Dark & Light theme engine, accent presets, font loader, and wallpaper decoder for Stratum.
+/// Strictly 2 font families: Geist + JetBrains Mono.
 namespace shell
 
 pub const FACE_GEIST_REGULAR: u8 = 17
@@ -27,7 +28,175 @@ pub fn load_stratum_fonts(mut win: ui.Window, dir: str) -> bool needs { ui.Windo
     r && m && s && b
 }
 
-// Matte graphite palette (zero neon/red clichés).
+pub struct ThemePalette {
+    pub is_light: bool = false,
+    pub canvas: ui.Color = ui.Color.from_rgb(0x0E0E10, 1.0),
+    pub canvas_to: ui.Color = ui.Color.from_rgb(0x161922, 1.0),
+    pub bar: ui.Color = ui.Color.from_rgb(0x131316, 0.94),
+    pub win_bg: ui.Color = ui.Color.from_rgb(0x141417, 1.0),
+    pub win_hdr: ui.Color = ui.Color.from_rgb(0x18181C, 1.0),
+    pub win_hdr_focus: ui.Color = ui.Color.from_rgb(0x1C1C22, 1.0),
+    pub surface: ui.Color = ui.Color.from_rgb(0x1B1B20, 1.0),
+    pub hover: ui.Color = ui.Color.from_rgb(0x23232A, 1.0),
+    pub active: ui.Color = ui.Color.from_rgb(0x2A2A33, 1.0),
+    pub seam: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.10),
+    pub border: ui.Color = ui.Color.from_rgb(0xFFFFFF, 0.12),
+    pub border_focus: ui.Color = ui.Color.from_rgb(0x5E9EFF, 0.58),
+    pub accent: ui.Color = ui.Color.from_rgb(0x5E9EFF, 1.0),
+    pub accent_soft: ui.Color = ui.Color.from_rgb(0x5E9EFF, 0.18),
+    pub ok: ui.Color = ui.Color.from_rgb(0x4CC38A, 1.0),
+    pub warn: ui.Color = ui.Color.from_rgb(0xEAB308, 1.0),
+    pub err: ui.Color = ui.Color.from_rgb(0xEF4444, 1.0),
+    pub ink: ui.Color = ui.Color.from_rgb(0xEDEDED, 1.0),
+    pub ink_sub: ui.Color = ui.Color.from_rgb(0xA1A1AA, 1.0),
+    pub ink_muted: ui.Color = ui.Color.from_rgb(0x71717A, 1.0),
+    pub backdrop: ui.Color = ui.Color.from_rgb(0x070709, 0.68),
+    pub shadow_alpha: f32 = 0.42,
+    pub desktop_icon_ink: ui.Color = ui.Color.from_rgb(0xF4F4F6, 1.0),
+    pub desktop_icon_bg: ui.Color = ui.Color.from_rgb(0x0B0B0F, 0.54),
+}
+
+pub const ACCENT_KEYS: [str; 6] = ["blue", "cobalt", "emerald", "violet", "amber", "rose"]
+pub const ACCENT_LABELS: [str; 6] = ["Blue", "Cobalt", "Emerald", "Violet", "Amber", "Rose"]
+
+pub fn accent_rgb(key: str) -> u32 {
+    if key == "cobalt" { 0x3B82F6u32 }
+    else if key == "emerald" { 0x10B981u32 }
+    else if key == "violet" { 0x8B5CF6u32 }
+    else if key == "amber" { 0xF59E0Bu32 }
+    else if key == "rose" { 0xF43F5Eu32 }
+    else { 0x5E9EFFu32 }
+}
+
+pub fn theme_palette(mode: str, accent_key: str) -> ThemePalette {
+    let acc_hex = accent_rgb(accent_key)
+    let is_light = mode.trim().lower() == "light"
+    let accent = ui.Color.from_rgb(acc_hex, 1.0)
+    if is_light {
+        ThemePalette {
+            is_light: true,
+            canvas: ui.Color.from_rgb(0xF3F4F6, 1.0),
+            canvas_to: ui.Color.from_rgb(0xDCE6F5, 1.0),
+            bar: ui.Color.from_rgb(0xF8F9FB, 0.96),
+            win_bg: ui.Color.from_rgb(0xFFFFFF, 1.0),
+            win_hdr: ui.Color.from_rgb(0xF4F5F7, 1.0),
+            win_hdr_focus: ui.Color.from_rgb(0xEAEDF2, 1.0),
+            surface: ui.Color.from_rgb(0xF1F3F6, 1.0),
+            hover: ui.Color.from_rgb(0xE4E7EC, 1.0),
+            active: ui.Color.from_rgb(0xD7DCE4, 1.0),
+            seam: ui.Color.from_rgb(0x000000, 0.09),
+            border: ui.Color.from_rgb(0x000000, 0.12),
+            border_focus: ui.Color.from_rgb(acc_hex, 0.65),
+            accent,
+            accent_soft: ui.Color.from_rgb(acc_hex, 0.16),
+            ok: ui.Color.from_rgb(0x16A34A, 1.0),
+            warn: ui.Color.from_rgb(0xCA8A04, 1.0),
+            err: ui.Color.from_rgb(0xDC2626, 1.0),
+            ink: ui.Color.from_rgb(0x18181B, 1.0),
+            ink_sub: ui.Color.from_rgb(0x52525B, 1.0),
+            ink_muted: ui.Color.from_rgb(0x71717A, 1.0),
+            backdrop: ui.Color.from_rgb(0x101218, 0.36),
+            shadow_alpha: 0.16,
+            desktop_icon_ink: ui.Color.from_rgb(0xF8FAFC, 1.0),
+            desktop_icon_bg: ui.Color.from_rgb(0x0F172A, 0.50),
+        }
+    } else {
+        ThemePalette {
+            is_light: false,
+            canvas: ui.Color.from_rgb(0x0E0E10, 1.0),
+            canvas_to: ui.Color.from_rgb(0x141925, 1.0),
+            bar: ui.Color.from_rgb(0x131316, 0.96),
+            win_bg: ui.Color.from_rgb(0x141417, 1.0),
+            win_hdr: ui.Color.from_rgb(0x18181C, 1.0),
+            win_hdr_focus: ui.Color.from_rgb(0x1C1C22, 1.0),
+            surface: ui.Color.from_rgb(0x1B1B20, 1.0),
+            hover: ui.Color.from_rgb(0x23232A, 1.0),
+            active: ui.Color.from_rgb(0x2A2A33, 1.0),
+            seam: ui.Color.from_rgb(0xFFFFFF, 0.10),
+            border: ui.Color.from_rgb(0xFFFFFF, 0.12),
+            border_focus: ui.Color.from_rgb(acc_hex, 0.58),
+            accent,
+            accent_soft: ui.Color.from_rgb(acc_hex, 0.18),
+            ok: ui.Color.from_rgb(0x4CC38A, 1.0),
+            warn: ui.Color.from_rgb(0xEAB308, 1.0),
+            err: ui.Color.from_rgb(0xEF4444, 1.0),
+            ink: ui.Color.from_rgb(0xEDEDED, 1.0),
+            ink_sub: ui.Color.from_rgb(0xA1A1AA, 1.0),
+            ink_muted: ui.Color.from_rgb(0x71717A, 1.0),
+            backdrop: ui.Color.from_rgb(0x070709, 0.68),
+            shadow_alpha: 0.42,
+            desktop_icon_ink: ui.Color.from_rgb(0xF4F4F6, 1.0),
+            desktop_icon_bg: ui.Color.from_rgb(0x0B0B0F, 0.54),
+        }
+    }
+}
+
+pub const WP_KEYS: [str; 5] = [
+    "stratum_bloom_dark",
+    "stratum_bloom_light",
+    "stratum_alpine_night",
+    "stratum_graphite_wave",
+    "solid",
+]
+
+pub const WP_LABELS: [str; 5] = [
+    "Bloom Dark",
+    "Bloom Light",
+    "Alpine Night",
+    "Graphite Wave",
+    "Solid",
+]
+
+pub const WP_FILES: [str; 4] = [
+    "stratum_bloom_dark.jpg",
+    "stratum_bloom_light.jpg",
+    "stratum_alpine_night.jpg",
+    "stratum_graphite_wave.jpg",
+]
+
+pub fn wallpaper_file_for_key(key: str) -> str {
+    for i in 0..WP_FILES.len() {
+        if WP_KEYS[i] == key { return WP_FILES[i].clone() }
+    }
+    ""
+}
+
+pub struct DecodedWallpaper {
+    pub pixels: Vec<u8>,
+    pub w: u64,
+    pub h: u64,
+}
+
+pub fn decode_wallpaper_rgba(path: str) -> Option<DecodedWallpaper> needs { std.sys.Fs } {
+    if path.trim().is_empty() { return .None }
+    let bytes = try { std.sys.Fs.read(path)? } catch { _ => return .None }
+    let img = try { image.decode(bytes.view_of(), image.Caps.default())? } catch { _ => return .None }
+    let w = img.w.to_u64()
+    let h = img.h.to_u64()
+    if w == 0 || h == 0 { return .None }
+    let max_w: u64 = 1920
+    if w <= max_w {
+        return .Some(DecodedWallpaper { pixels: img.pixels, w, h })
+    }
+    let nw = max_w
+    let nh = std.num.max<u64>(1, (h * max_w) / w)
+    let out: Vec<u8> = Vec.with_capacity(nw * nh * 4)
+    let src = img.pixels.view_of()
+    for y in 0..nh {
+        let sy = (y * h) / nh
+        for x in 0..nw {
+            let sx = (x * w) / nw
+            let si = (sy * w + sx) * 4
+            out.push(src[si])
+            out.push(src[si + 1])
+            out.push(src[si + 2])
+            out.push(255u8)
+        }
+    }
+    .Some(DecodedWallpaper { pixels: out, w: nw, h: nh })
+}
+
+// Legacy palette aliases retained for readability where static colors are helpful.
 pub fn c_canvas() -> ui.Color { ui.Color.from_rgb(0x0E0E10, 1.0) }
 pub fn c_bar() -> ui.Color { ui.Color.from_rgb(0x131316, 1.0) }
 pub fn c_win_bg() -> ui.Color { ui.Color.from_rgb(0x141417, 1.0) }

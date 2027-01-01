@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.4.2'
+        default: '0.5.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -57,7 +57,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libfreetype-dev libharfbuzz-dev libfontconfig1-dev \
-            libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
+            libwayland-dev libwayland-bin libxkbcommon-dev libxcb1-dev libxcb-randr0-dev \
             libdbus-1-dev pkg-config unzip clang \
             debootstrap squashfs-tools xorriso grub-pc-bin grub-efi-amd64-bin \
             grub-common mtools dosfstools parted e2fsprogs qemu-system-x86 ovmf
@@ -118,7 +118,7 @@ jobs:
       - name: Build hybrid UEFI + BIOS Live ISO
         shell: bash
         run: |
-          ARGS=(--binary dist/stratum --wgpu-lib dist/lib/libwgpu_native.so --fonts fonts --version "${{ steps.meta.outputs.version }}" --out dist)
+          ARGS=(--binary dist/stratum --wgpu-lib dist/lib/libwgpu_native.so --fonts fonts --wallpapers wallpapers --version "${{ steps.meta.outputs.version }}" --out dist)
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.include_firmware }}" == "false" ]]; then
             ARGS+=(--no-firmware)
           fi
@@ -312,10 +312,13 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
-          ## Public Beta (\`v0.4.2-os\`)
-          - **1:1 Floating drag & resize fix:** anchored \`ui.DragEvent.dx/dy\` to the drag origin rect so moving/resizing windows tracks the pointer 1:1 (no runaway acceleration).
-          - **Stratum Store \`Open\` + auto-detect:** detects already-installed catalog apps on boot/refresh and adds a 1-click **Open** button (detached launcher, zero 15s Terminal timeout).
-          - **Live-verified in Oracle VirtualBox:** auto-connected \`Wired\` Ethernet (\`ping 1.1.1.1\` 0% loss), \`Ctrl+K\` physical shortcut, Wine floating window on \`labwc\` + \`XWayland\`, Store installing \`GNOME Web\` + \`System Utilities\`, real disk install + **First-Boot OOBE** booting with NO ISO.
+          ## Hito 1 (\`v0.5.0-os\`) — Windows 11-Ergonomics Desktop & Wayland Taskbar Bridge
+          - **Clean Floating desktop by default:** boots straight onto your wallpaper with clickable desktop icons (double-click to open, right-click context menu for New Folder, Terminal here, Theme, Layout, Personalize).
+          - **4 Minimalist 1080p Wallpapers + Custom Path:** Bloom Dark, Bloom Light, Alpine Night, Graphite Wave, Solid, plus custom PNG/JPG wallpaper loading via Blood \`image\`.
+          - **Dark & Light Modes + 6 Accent Presets:** live theme switching across every window, taskbar, Start Menu, Quick Settings, and overlay.
+          - **Crisp GPU Vector Icons:** taskbar apps, Start emblem, Search, Network, Volume speaker cone, Layout toggle, and window controls drawn on GPU canvas.
+          - **Snap Layouts & Aero Edge Snap:** 7-slot Snap Layouts popover (\`Left\`, \`Right\`, \`Full\`, 4 quadrants), drag-to-edge preview + release-to-snap, titlebar double-click maximize, 3-edge floating resize grips, soft drop shadows, smooth \`fade_enter\` transitions, and \`Alt+Tab\` / \`Ctrl+Tab\` switcher.
+          - **Wayland External Window Bridge (\`stratum-toplevel\`):** native \`wlr-foreign-toplevel-management-unstable-v1\` helper + \`labwc\` \`48px\` bottom margin so browsers and Wine \`.exe\` windows appear in Stratum's taskbar and never cover it when maximized.
 
           ## Known Beta Limits
           - Disable **Secure Boot** in BIOS/UEFI when booting on bare metal.

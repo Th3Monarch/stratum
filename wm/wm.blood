@@ -30,6 +30,10 @@ pub enum SnapSide {
     Left,
     Right,
     Full,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 @derive(Eq, Copy)
@@ -69,17 +73,21 @@ pub struct Window {
 
 @derive(std.Json, Eq)
 pub struct StratumConfig {
-    pub layout: str = "tiling",
+    pub layout: str = "floating",
     pub active_workspace: u64 = 1,
     pub start_dir: str = "",
     pub taskbar_align: str = "center",
+    pub theme_mode: str = "dark",
+    pub accent_color: str = "blue",
+    pub wallpaper: str = "stratum_bloom_dark",
+    pub custom_wallpaper_path: str = "",
     pub pinned_programs: Vec<str> = ["notepad", "calc", "explorer"],
     pub term_history: Vec<str> = [],
 }
 
 pub struct WmState {
     pub active_workspace: u64 = 1,
-    pub layout: LayoutMode = .Tiling,
+    pub layout: LayoutMode = .Floating,
     pub windows: Vec<Window> = [],
     pub focused_id: u64 = 0,
     pub next_id: u64 = 1,
@@ -104,7 +112,11 @@ pub fn clamp_rect(r: WinRect, area_w: f32, area_h: f32) -> WinRect {
 }
 
 pub fn WmState.new_default() -> WmState {
-    let s = WmState {}
+    WmState { layout: .Floating }
+}
+
+pub fn WmState.new_demo() -> WmState {
+    let s = WmState { layout: .Tiling }
     let _ = s.open_window(.Terminal)
     let _ = s.open_window(.Files)
     let _ = s.open_window(.Monitor)
@@ -122,7 +134,7 @@ pub fn WmState.open_window(mut s: WmState, kind: AppKind) -> u64 {
         title: app_title(kind),
         workspace: s.active_workspace,
         maximized: false,
-        float_rect: WinRect { x: 40.0 + off, y: 36.0 + off, w: 620.0, h: 420.0 },
+        float_rect: WinRect { x: 150.0 + off, y: 44.0 + off, w: 720.0, h: 480.0 },
     }
     s.windows.push(move w)
     s.focused_id = id
@@ -236,34 +248,52 @@ pub fn WmState.toggle_minimize(mut s: WmState, id: u64) {
     }
 }
 
+pub fn snap_rect(side: SnapSide, area_w: f32, area_h: f32) -> WinRect {
+    let gap: f32 = 8.0
+    let half_w = (area_w / 2.0) - 12.0
+    let half_h = (area_h / 2.0) - 12.0
+    let right_x = (area_w / 2.0) + 4.0
+    let bottom_y = (area_h / 2.0) + 4.0
+    let raw = match side {
+        .Left => WinRect { x: gap, y: gap, w: half_w, h: area_h - 16.0 },
+        .Right => WinRect { x: right_x, y: gap, w: half_w, h: area_h - 16.0 },
+        .Full => WinRect { x: gap, y: gap, w: area_w - 16.0, h: area_h - 16.0 },
+        .TopLeft => WinRect { x: gap, y: gap, w: half_w, h: half_h },
+        .TopRight => WinRect { x: right_x, y: gap, w: half_w, h: half_h },
+        .BottomLeft => WinRect { x: gap, y: bottom_y, w: half_w, h: half_h },
+        .BottomRight => WinRect { x: right_x, y: bottom_y, w: half_w, h: half_h },
+    }
+    clamp_rect(raw, area_w, area_h)
+}
+
+pub fn detect_edge_snap(pointer_x: f32, pointer_y: f32, area_w: f32, area_h: f32) -> Option<SnapSide> {
+    if pointer_x <= 20.0 && pointer_y <= 60.0 {
+        .Some(.TopLeft)
+    } else if pointer_x >= area_w - 20.0 && pointer_y <= 60.0 {
+        .Some(.TopRight)
+    } else if pointer_x <= 20.0 && pointer_y >= area_h - 60.0 {
+        .Some(.BottomLeft)
+    } else if pointer_x >= area_w - 20.0 && pointer_y >= area_h - 60.0 {
+        .Some(.BottomRight)
+    } else if pointer_x <= 18.0 {
+        .Some(.Left)
+    } else if pointer_x >= area_w - 18.0 {
+        .Some(.Right)
+    } else if pointer_y <= 14.0 {
+        .Some(.Full)
+    } else {
+        .None
+    }
+}
+
 pub fn WmState.snap_float(mut s: WmState, id: u64, side: SnapSide, area_w: f32, area_h: f32) {
     s.layout = .Floating
-    let gap: f32 = 8.0
-    let target = match side {
-        .Left => WinRect {
-            x: gap,
-            y: gap,
-            w: (area_w / 2.0) - 12.0,
-            h: area_h - 16.0,
-        },
-        .Right => WinRect {
-            x: (area_w / 2.0) + 4.0,
-            y: gap,
-            w: (area_w / 2.0) - 12.0,
-            h: area_h - 16.0,
-        },
-        .Full => WinRect {
-            x: gap,
-            y: gap,
-            w: area_w - 16.0,
-            h: area_h - 16.0,
-        },
-    }
+    let target = snap_rect(side, area_w, area_h)
     for i in 0..s.windows.len() {
         if s.windows[i].id == id {
             s.windows[i].minimized = false
             s.windows[i].maximized = false
-            s.windows[i].float_rect = clamp_rect(target, area_w, area_h)
+            s.windows[i].float_rect = target
             s.focused_id = id
             s.bring_to_front(id)
             return

@@ -1,10 +1,43 @@
-/// GPU desktop renderer for Stratum: Windows 11-ergonomics bottom taskbar, Start Menu,
-/// Quick Settings (Wi-Fi/Audio), hybrid Tiling/Floating windows, 6 native apps
-/// (Terminal, Files, Editor, Monitor, Store, Settings), and Ctrl+K Command Palette.
+/// GPU desktop renderer for StratumOS 0.5.0: Windows 11-ergonomics desktop with wallpaper,
+/// desktop icons + context menu, Dark/Light & accent themes, GPU vector icons, hybrid
+/// Tiling/Floating windows with Snap Layouts & edge snap, Alt+Tab switcher, external Wayland
+/// taskbar bridge, Start Menu, Quick Settings, and 7 built-in apps.
 namespace shell
 
-fn draw_taskbar_app_btn(s: AppState, kind: wm.AppKind, short_lbl: str, key: str, mut v: ui.View<Msg>) {
-    let f = s.fonts_loaded
+fn draw_snap_mini(key: str, side: wm.SnapSide, p: ThemePalette, mut v: ui.View<Msg>) {
+    let base = v.style(ui.Style { bg: .Some(p.canvas), radius: 2.0, border_w: 0.5, border: .Some(p.border) })
+    let hi = v.style(ui.Style { bg: .Some(p.accent), radius: 1.5 })
+    let dim = v.style(ui.Style { bg: .Some(p.surface), radius: 1.5 })
+    let is_l = side == .Left
+    let is_r = side == .Right
+    let is_f = side == .Full
+    let is_tl = side == .TopLeft
+    let is_tr = side == .TopRight
+    let is_bl = side == .BottomLeft
+    let is_br = side == .BottomRight
+
+    v.col("smn_${key}", ui.Box { w: .Fixed(30.0), h: .Fixed(22.0), gap: 2.0, pad: ui.Insets.all(2.0), style: base }) { mut v =>
+        if is_f {
+            v.rect("smnf_${key}", ui.Box { w: .Fill, h: .Fill, style: hi })
+        } else if is_l || is_r {
+            v.row("smnlr_${key}", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                v.rect("smnl_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_l { hi } else { dim } })
+                v.rect("smnr_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_r { hi } else { dim } })
+            }
+        } else {
+            v.row("smnt_${key}", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                v.rect("smntl_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_tl { hi } else { dim } })
+                v.rect("smntr_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_tr { hi } else { dim } })
+            }
+            v.row("smnb_${key}", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                v.rect("smnbl_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_bl { hi } else { dim } })
+                v.rect("smnbr_${key}", ui.Box { w: .Fill, h: .Fill, style: if is_br { hi } else { dim } })
+            }
+        }
+    }
+}
+
+fn draw_taskbar_app_btn(s: AppState, kind: wm.AppKind, key: str, p: ThemePalette, mut v: ui.View<Msg>) {
     let ws_ids = s.wm.workspace_windows(s.wm.active_workspace)
     let is_open = false
     let is_focused = false
@@ -17,89 +50,67 @@ fn draw_taskbar_app_btn(s: AppState, kind: wm.AppKind, short_lbl: str, key: str,
         }
     }
     let btn_st = v.style(ui.Style {
-        bg: .Some(if is_focused { c_active() } else if is_open { c_surface() } else { ui.Color.clear() }),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(if is_focused { p.active } else if is_open { p.surface } else { ui.Color.clear() }),
+        hover_bg: .Some(p.hover),
         radius: 6.0,
         border_w: if is_focused { 0.6 } else { 0.0 },
-        border: .Some(if is_focused { c_border_focus() } else { ui.Color.clear() }),
-        pad: ui.Insets.xy(10.0, 0.0),
+        border: .Some(if is_focused { p.border_focus } else { ui.Color.clear() }),
     })
-    let lbl_st = v.style(ui.Style {
-        color: .Some(if is_focused { c_ink() } else if is_open { c_ink_sub() } else { c_ink_muted() }),
-        font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
-        text_trim: .Cap,
-    })
+    let ink = if is_focused { p.accent } else if is_open { p.ink } else { p.ink_sub }
     let ind_st = v.style(ui.Style {
-        bg: .Some(if is_focused { c_accent() } else if is_open { c_ink_muted() } else { ui.Color.clear() }),
+        bg: .Some(if is_focused { p.accent } else if is_open { p.ink_muted } else { ui.Color.clear() }),
         radius: 2.0,
     })
-    v.col("tba_${key}", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 2.0, align: .Center, justify: .Center, style: btn_st }) { mut v =>
+    v.col("tba_${key}", ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), gap: 2.0, align: .Center, justify: .Center, style: btn_st }) { mut v =>
         v.on_click(.TaskbarClickApp(kind))
-        v.text("tbat_${key}", short_lbl, lbl_st)
-        v.rect("tbai_${key}", ui.Box { w: .Fixed(14.0), h: .Fixed(2.0), style: ind_st })
+        v.describe_click_label(wm.app_title(kind))
+        icon_app(kind, "tbi_${key}", 18.0, ink, mut v)
+        v.rect("tbai_${key}", ui.Box { w: .Fixed(if is_focused { 14.0 } else { 6.0 }), h: .Fixed(2.5), style: ind_st })
     }
 }
 
-fn draw_taskbar_center_cluster(s: AppState, mut v: ui.View<Msg>) {
+fn draw_taskbar_center_cluster(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
     let start_st = v.style(ui.Style {
-        bg: .Some(if s.start_menu_open { c_accent_soft() } else { c_surface() }),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(if s.start_menu_open { p.accent_soft } else { ui.Color.clear() }),
+        hover_bg: .Some(p.hover),
         radius: 6.0,
-        border_w: 0.6,
-        border: .Some(if s.start_menu_open { c_border_focus() } else { c_border() }),
-        pad: ui.Insets.xy(10.0, 0.0),
-    })
-    let start_sq = v.style(ui.Style {
-        bg: .Some(if s.start_menu_open { c_accent() } else { c_ink() }),
-        radius: 1.0,
-    })
-    let start_t = v.style(ui.Style {
-        color: .Some(if s.start_menu_open { c_accent() } else { c_ink() }),
-        font: ui_font(f, 12.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD),
-        text_trim: .Cap,
+        border_w: if s.start_menu_open { 0.6 } else { 0.0 },
+        border: .Some(if s.start_menu_open { p.border_focus } else { ui.Color.clear() }),
     })
     let srch_st = v.style(ui.Style {
-        bg: .Some(c_canvas()),
-        hover_bg: .Some(c_hover()),
-        radius: 6.0,
-        border_w: 0.5,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(10.0, 0.0),
+        bg: .Some(p.canvas),
+        hover_bg: .Some(p.hover),
+        radius: 16.0,
+        border_w: 0.6,
+        border: .Some(p.border),
+        pad: ui.Insets.xy(11.0, 0.0),
     })
     let srch_t = v.style(ui.Style {
-        color: .Some(c_ink_muted()),
-        font: mono_font(f, 10.5, false),
+        color: .Some(p.ink_muted),
+        font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR),
         text_trim: .Cap,
     })
-    let sep_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let sep_st = v.style(ui.Style { bg: .Some(p.seam) })
 
-    v.row("tb_center", ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-        v.row("tb_start", ui.Box { w: .Hug, h: .Fixed(34.0), gap: 7.0, align: .Center, style: start_st }) { mut v =>
+    v.row("tb_center", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        v.row("tb_start", ui.Box { w: .Fixed(38.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: start_st }) { mut v =>
             v.on_click(.ToggleStartMenu)
-            v.col("st_grid", ui.Box { w: .Hug, h: .Hug, gap: 1.5 }) { mut v =>
-                v.row("st_r1", ui.Box { w: .Hug, h: .Hug, gap: 1.5 }) { mut v =>
-                    v.rect("st_q1", ui.Box { w: .Fixed(5.5), h: .Fixed(5.5), style: start_sq })
-                    v.rect("st_q2", ui.Box { w: .Fixed(5.5), h: .Fixed(5.5), style: start_sq })
-                }
-                v.row("st_r2", ui.Box { w: .Hug, h: .Hug, gap: 1.5 }) { mut v =>
-                    v.rect("st_q3", ui.Box { w: .Fixed(5.5), h: .Fixed(5.5), style: start_sq })
-                    v.rect("st_q4", ui.Box { w: .Fixed(5.5), h: .Fixed(5.5), style: start_sq })
-                }
-            }
-            v.text("tb_start_t", "Start", start_t)
+            v.describe_click_label("Start")
+            icon_start("tb_st_ic", 20.0, if s.start_menu_open { p.accent } else { p.accent }, mut v)
         }
-        v.row("tb_search", ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, style: srch_st }) { mut v =>
+        v.row("tb_search", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, style: srch_st }) { mut v =>
             v.on_click(.OpenPalette)
-            v.text("tb_search_t", "Search  Ctrl+K", srch_t)
+            icon_search("tb_sr_ic", 13.0, p.ink_muted, mut v)
+            v.text("tb_search_t", "Search", srch_t)
         }
         v.rect("tb_csep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep_st })
-        draw_taskbar_app_btn(s, .Terminal, "Term", "term", mut v)
-        draw_taskbar_app_btn(s, .Files, "Files", "files", mut v)
-        draw_taskbar_app_btn(s, .Editor, "Edit", "ed", mut v)
-        draw_taskbar_app_btn(s, .Monitor, "Mon", "mon", mut v)
-        draw_taskbar_app_btn(s, .Store, "Store", "store", mut v)
-        draw_taskbar_app_btn(s, .Settings, "Settings", "set", mut v)
+        draw_taskbar_app_btn(s, .Terminal, "term", p, mut v)
+        draw_taskbar_app_btn(s, .Files, "files", p, mut v)
+        draw_taskbar_app_btn(s, .Editor, "ed", p, mut v)
+        draw_taskbar_app_btn(s, .Monitor, "mon", p, mut v)
+        draw_taskbar_app_btn(s, .Store, "store", p, mut v)
+        draw_taskbar_app_btn(s, .Settings, "set", p, mut v)
         let inst_open = false
         for id in s.wm.workspace_windows(s.wm.active_workspace) {
             if s.wm.window_by_id(id) is .Some(w) && w.kind == .Installer {
@@ -107,54 +118,83 @@ fn draw_taskbar_center_cluster(s: AppState, mut v: ui.View<Msg>) {
             }
         }
         if inst_open {
-            draw_taskbar_app_btn(s, .Installer, "Install", "inst", mut v)
+            draw_taskbar_app_btn(s, .Installer, "inst", p, mut v)
+        }
+        if s.ext_windows.len() > 0 {
+            v.rect("tb_esep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: sep_st })
+            let ecap = if s.ext_windows.len() > 6 { 6 } else { s.ext_windows.len() }
+            for i in 0..ecap {
+                let ew = s.ext_windows[i]
+                let short_t = if ew.title.len() > 14 { "${ew.title[0..12]}.." } else { ew.title }
+                let e_st = v.style(ui.Style {
+                    bg: .Some(if ew.active { p.accent_soft } else { p.surface }),
+                    hover_bg: .Some(p.hover),
+                    radius: 6.0,
+                    border_w: if ew.active { 0.6 } else { 0.4 },
+                    border: .Some(if ew.active { p.border_focus } else { p.border }),
+                    pad: ui.Insets.xy(8.0, 0.0),
+                })
+                let e_t = v.style(ui.Style {
+                    color: .Some(if ew.active { p.ink } else { p.ink_sub }),
+                    font: ui_font(f, 11.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
+                    text_trim: .Cap,
+                })
+                let eind_st = v.style(ui.Style {
+                    bg: .Some(if ew.active { p.accent } else if ew.minimized { p.ink_muted } else { p.ink_sub }),
+                    radius: 2.0,
+                })
+                v.col("tbe_${i}", ui.Box { w: .Hug, h: .Fixed(36.0), gap: 2.0, align: .Center, justify: .Center, style: e_st }) { mut v =>
+                    v.on_click(.ClickExtWindow(ew.key.clone()))
+                    v.on_right_click(.CloseExtWindow(ew.key.clone()))
+                    v.row("tber_${i}", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
+                        icon_ext_window("tbei_${i}", 14.0, if ew.active { p.accent } else { p.ink_sub }, mut v)
+                        v.text("tbet_${i}", short_t, e_t)
+                    }
+                    v.rect("tbeu_${i}", ui.Box { w: .Fixed(if ew.active { 16.0 } else { 6.0 }), h: .Fixed(2.0), style: eind_st })
+                }
+            }
         }
     }
 }
 
-fn draw_taskbar_ws_cluster(s: AppState, mut v: ui.View<Msg>) {
+fn draw_taskbar_ws_cluster(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
     let ws_on = v.style(ui.Style {
-        bg: .Some(c_accent_soft()),
+        bg: .Some(p.accent_soft),
         radius: 5.0,
         border_w: 0.6,
-        border: .Some(c_border_focus()),
+        border: .Some(p.border_focus),
     })
     let ws_off = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
-        hover_bg: .Some(c_hover()),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
     })
     let ws_t_on = v.style(ui.Style {
-        color: .Some(c_accent()),
+        color: .Some(p.accent),
         font: mono_font(f, 10.5, true),
         text_trim: .Cap,
     })
     let ws_t_off = v.style(ui.Style {
-        color: .Some(c_ink_sub()),
+        color: .Some(p.ink_sub),
         font: mono_font(f, 10.5, false),
         text_trim: .Cap,
     })
-    let dot_occ = v.style(ui.Style { bg: .Some(c_ink_muted()), corners: .Circle })
+    let dot_occ = v.style(ui.Style { bg: .Some(p.ink_muted), corners: .Circle })
     let pill_on = v.style(ui.Style {
-        bg: .Some(c_accent_soft()),
-        hover_bg: .Some(c_active()),
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(c_border_focus()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(7.0, 0.0),
-    })
-    let pill_t_on = v.style(ui.Style {
-        color: .Some(c_accent()),
-        font: mono_font(f, 10.0, true),
-        text_trim: .Cap,
     })
 
     v.row("tb_ws_row", ui.Box { w: .Hug, gap: 3.0, align: .Center }) { mut v =>
         for ws in 1u64..=5u64 {
             let active = s.wm.active_workspace == ws
             let has_wins = s.wm.workspace_count(ws) > 0
-            v.row("ws_${ws}", ui.Box { w: .Fixed(22.0), h: .Fixed(24.0), gap: 2.0, align: .Center, justify: .Center, style: if active { ws_on } else { ws_off } }) { mut v =>
+            v.row("ws_${ws}", ui.Box { w: .Fixed(22.0), h: .Fixed(26.0), gap: 2.0, align: .Center, justify: .Center, style: if active { ws_on } else { ws_off } }) { mut v =>
                 v.on_click(.SwitchWorkspace(ws))
                 v.text("wst_${ws}", "${ws}", if active { ws_t_on } else { ws_t_off })
                 if has_wins && !active {
@@ -162,69 +202,64 @@ fn draw_taskbar_ws_cluster(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
         }
-        v.row("btn_layout", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center, style: pill_on }) { mut v =>
+        v.row("btn_layout", ui.Box { w: .Fixed(28.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: pill_on }) { mut v =>
             v.on_click(.ToggleLayout)
-            let lbl = match s.wm.layout { .Tiling => "Tile", .Floating => "Float" }
-            v.text("btn_layout_t", lbl, pill_t_on)
+            v.describe_click_label("Toggle Layout")
+            icon_layout("tb_lay_ic", 15.0, p.accent, s.wm.layout == .Tiling, mut v)
         }
     }
 }
 
-fn draw_taskbar(s: AppState, mut v: ui.View<Msg>) {
+fn draw_taskbar(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
     let bar_st = v.style(ui.Style {
-        bg: .Some(c_bar()),
+        bg: .Some(p.bar),
         pad: ui.Insets.xy(12.0, 0.0),
     })
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
     let stat_t = v.style(ui.Style {
-        color: .Some(c_ink_sub()),
+        color: .Some(p.ink_muted),
         font: mono_font(f, 10.5, false),
         text_trim: .Cap,
     })
     let clock_t = v.style(ui.Style {
-        color: .Some(c_ink()),
+        color: .Some(p.ink),
         font: mono_font(f, 11.5, true),
         text_trim: .Cap,
     })
     let qs_st = v.style(ui.Style {
-        bg: .Some(if s.quick_settings_open { c_accent_soft() } else { c_surface() }),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(if s.quick_settings_open { p.accent_soft } else { ui.Color.clear() }),
+        hover_bg: .Some(p.hover),
         radius: 6.0,
-        border_w: 0.5,
-        border: .Some(if s.quick_settings_open { c_border_focus() } else { c_border() }),
-        pad: ui.Insets.xy(9.0, 0.0),
+        border_w: if s.quick_settings_open { 0.6 } else { 0.0 },
+        border: .Some(if s.quick_settings_open { p.border_focus } else { ui.Color.clear() }),
+        pad: ui.Insets.xy(8.0, 0.0),
     })
-    let qs_t = v.style(ui.Style {
-        color: .Some(if s.quick_settings_open { c_accent() } else { c_ink_sub() }),
-        font: mono_font(f, 10.5, false),
-        text_trim: .Cap,
-    })
-    let net_short = if s.net_status.len() > 10 { "${s.net_status[0..10]}" } else { s.net_status }
-    let vol_lbl = if s.vol_muted { "Muted" } else { "Vol ${s.vol_pct}%" }
+    let net_online = s.net_status != "Offline" && !s.net_status.is_empty()
     let left_align = s.config.taskbar_align == "left"
 
     v.col("taskbar_wrap", ui.Box { w: .Fill, h: .Fixed(48.5) }) { mut v =>
         v.rect("tb_top_seam", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
         v.row("taskbar", ui.Box { w: .Fill, h: .Fixed(48.0), gap: 8.0, align: .Center, style: bar_st }) { mut v =>
             if left_align {
-                draw_taskbar_center_cluster(s, mut v)
+                draw_taskbar_center_cluster(s, p, mut v)
                 v.rect("tb_lsep", ui.Box { w: .Fixed(1.0), h: .Fixed(18.0), style: seam_st })
-                draw_taskbar_ws_cluster(s, mut v)
+                draw_taskbar_ws_cluster(s, p, mut v)
                 v.space()
             } else {
-                draw_taskbar_ws_cluster(s, mut v)
+                draw_taskbar_ws_cluster(s, p, mut v)
                 v.space()
-                draw_taskbar_center_cluster(s, mut v)
+                draw_taskbar_center_cluster(s, p, mut v)
                 v.space()
             }
-            v.row("tb_tray", ui.Box { w: .Hug, gap: 9.0, align: .Center }) { mut v =>
-                v.text("tb_cpu", "CPU ${s.sys.cpu_pct}%", stat_t)
+            v.row("tb_tray", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                v.text("tb_cpu", "${s.sys.cpu_pct}%", stat_t)
                 v.text("tb_ram", "${hal.format_gb(s.sys.mem_used_mb)}", stat_t)
-                v.row("tb_qs", ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, align: .Center, style: qs_st }) { mut v =>
+                v.row("tb_qs", ui.Box { w: .Hug, h: .Fixed(32.0), gap: 9.0, align: .Center, style: qs_st }) { mut v =>
                     v.on_click(.ToggleQuickSettings)
-                    v.text("tb_qs_net", net_short, qs_t)
-                    v.text("tb_qs_vol", vol_lbl, qs_t)
+                    v.describe_click_label("Quick Settings")
+                    icon_net("tb_net_ic", 15.0, if s.quick_settings_open { p.accent } else if net_online { p.ink } else { p.ink_muted }, net_online, mut v)
+                    icon_volume("tb_vol_ic", 16.0, if s.quick_settings_open { p.accent } else if s.vol_muted { p.ink_muted } else { p.ink }, s.vol_muted, s.vol_pct, mut v)
                 }
                 v.text("tb_clk", s.sys.clock, clock_t)
             }
@@ -232,36 +267,30 @@ fn draw_taskbar(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_terminal_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_terminal_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let cwd_st = v.style(ui.Style {
-        bg: .Some(c_bar()),
-        pad: ui.Insets.xy(12.0, 6.0),
-    })
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let cwd_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, false) })
+    let cwd_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(12.0, 6.0) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let cwd_t = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 11.0, false) })
     let clear_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(8.0, 2.0),
     })
-    let clear_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 10.0, false), text_trim: .Cap })
+    let clear_t = v.style(ui.Style { color: .Some(p.ink_sub), font: mono_font(f, 10.0, false), text_trim: .Cap })
     let out_pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
-    let t_prompt = v.style(ui.Style { color: .Some(c_ok()), font: mono_font(f, 12.0, true) })
-    let t_out = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.0, false) })
-    let t_err = v.style(ui.Style { color: .Some(c_err()), font: mono_font(f, 12.0, false) })
-    let t_info = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 11.5, false) })
-    let in_bar = v.style(ui.Style {
-        bg: .Some(c_bar()),
-        pad: ui.Insets.xy(12.0, 6.0),
-    })
+    let t_prompt = v.style(ui.Style { color: .Some(p.ok), font: mono_font(f, 12.0, true) })
+    let t_out = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 12.0, false) })
+    let t_err = v.style(ui.Style { color: .Some(p.err), font: mono_font(f, 12.0, false) })
+    let t_info = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 11.5, false) })
+    let in_bar = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(12.0, 6.0) })
     let fld_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
-        color: .Some(if s.term_input.is_empty() { c_ink_muted() } else { c_ink() }),
-        caret_ink: .Some(c_accent()),
+        color: .Some(if s.term_input.is_empty() { p.ink_muted } else { p.ink }),
+        caret_ink: .Some(p.accent),
         font: mono_font(f, 12.5, false),
         pad: ui.Insets.zero(),
     })
@@ -308,33 +337,29 @@ fn draw_terminal_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_files_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_files_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let top_st = v.style(ui.Style { bg: .Some(c_bar()), pad: ui.Insets.xy(10.0, 6.0) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let top_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(10.0, 6.0) })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(8.0, 0.0),
     })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
-    let path_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.0, false) })
-    let row_st = v.style(ui.Style {
-        hover_bg: .Some(c_hover()),
-        radius: 6.0,
-        pad: ui.Insets.xy(10.0, 5.0),
-    })
-    let dir_tag = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 10.5, true) })
-    let file_tag = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
-    let name_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let err_t = v.style(ui.Style { color: .Some(c_err()), font: ui_font(f, 12.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let path_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 11.0, false) })
+    let row_st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(10.0, 5.0) })
+    let dir_tag = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 10.5, true) })
+    let file_tag = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
+    let name_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let err_t = v.style(ui.Style { color: .Some(p.err), font: ui_font(f, 12.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
     let fld_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
-        color: .Some(if s.files_new_name.is_empty() { c_ink_muted() } else { c_ink() }),
-        caret_ink: .Some(c_accent()),
+        color: .Some(if s.files_new_name.is_empty() { p.ink_muted } else { p.ink }),
+        caret_ink: .Some(p.accent),
         font: mono_font(f, 11.5, false),
         pad: ui.Insets.zero(),
     })
@@ -398,36 +423,36 @@ fn draw_files_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_editor_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_editor_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let bar_st = v.style(ui.Style { bg: .Some(c_bar()), pad: ui.Insets.xy(10.0, 6.0) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let bar_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(10.0, 6.0) })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(8.0, 0.0),
     })
     let save_st = v.style(ui.Style {
-        bg: .Some(if s.editor_dirty { c_accent_soft() } else { c_surface() }),
-        hover_bg: .Some(c_active()),
+        bg: .Some(if s.editor_dirty { p.accent_soft } else { p.surface }),
+        hover_bg: .Some(p.active),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(if s.editor_dirty { c_border_focus() } else { c_border() }),
+        border: .Some(if s.editor_dirty { p.border_focus } else { p.border }),
         pad: ui.Insets.xy(9.0, 0.0),
     })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
-    let path_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.0, false) })
-    let ln_num_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 11.5, false) })
-    let ln_txt_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.0, false) })
-    let row_on = v.style(ui.Style { bg: .Some(c_accent_soft()), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
-    let row_off = v.style(ui.Style { hover_bg: .Some(c_hover()), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let path_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 11.0, false) })
+    let ln_num_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 11.5, false) })
+    let ln_txt_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 12.0, false) })
+    let row_on = v.style(ui.Style { bg: .Some(p.accent_soft), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
+    let row_off = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 4.0, pad: ui.Insets.xy(8.0, 3.0) })
     let fld_st = v.style(ui.Style {
         bg: .Some(ui.Color.clear()),
-        color: .Some(c_ink()),
-        caret_ink: .Some(c_accent()),
+        color: .Some(p.ink),
+        caret_ink: .Some(p.accent),
         font: mono_font(f, 12.5, false),
         pad: ui.Insets.zero(),
     })
@@ -476,23 +501,23 @@ fn draw_editor_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_monitor_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
     let pad_st = v.style(ui.Style { pad: ui.Insets.all(12.0) })
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let lbl_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let val_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 12.5, true) })
-    let hdr_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
-    let row_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 11.5, false) })
-    let track_st = v.style(ui.Style { bg: .Some(c_surface()), radius: 4.0, clip_children: true })
-    let cpu_fill = v.style(ui.Style { bg: .Some(c_accent()), radius: 4.0 })
-    let ram_fill = v.style(ui.Style { bg: .Some(c_ok()), radius: 4.0 })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let val_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 12.5, true) })
+    let hdr_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
+    let row_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 11.5, false) })
+    let track_st = v.style(ui.Style { bg: .Some(p.surface), radius: 4.0, clip_children: true })
+    let cpu_fill = v.style(ui.Style { bg: .Some(p.accent), radius: 4.0 })
+    let ram_fill = v.style(ui.Style { bg: .Some(p.ok), radius: 4.0 })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.surface),
+        hover_bg: .Some(p.hover),
         radius: 5.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(8.0, 2.0),
     })
 
@@ -547,14 +572,14 @@ fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
         v.scroll("mon_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
             v.col("mon_list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 for i in 0..s.sys.procs.len() {
-                    let p = s.sys.procs[i]
+                    let proc = s.sys.procs[i]
                     v.row("mp_${i}", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
                         v.row("mppw_${i}", ui.Box { w: .Fixed(46.0), h: .Hug, align: .Center }) { mut v =>
-                            v.text("mpp_${i}", "${p.pid}", hdr_t)
+                            v.text("mpp_${i}", "${proc.pid}", hdr_t)
                         }
-                        v.text("mpn_${i}", p.name, row_t)
+                        v.text("mpn_${i}", proc.name, row_t)
                         v.space()
-                        v.text("mpm_${i}", "${p.mem_mb} MB", hdr_t)
+                        v.text("mpm_${i}", "${proc.mem_mb} MB", hdr_t)
                     }
                 }
             }
@@ -562,37 +587,37 @@ fn draw_monitor_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_store_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_store_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let bar_st = v.style(ui.Style { bg: .Some(c_bar()), pad: ui.Insets.xy(12.0, 8.0) })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let cat_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 10.0, true) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let bar_st = v.style(ui.Style { bg: .Some(p.bar), pad: ui.Insets.xy(12.0, 8.0) })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let cat_t = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 10.0, true) })
     let card_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
+        bg: .Some(p.surface),
         radius: 8.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(12.0),
     })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_accent_soft()),
-        hover_bg: .Some(c_active()),
+        bg: .Some(p.accent_soft),
+        hover_bg: .Some(p.active),
         radius: 6.0,
         border_w: 0.6,
-        border: .Some(c_border_focus()),
+        border: .Some(p.border_focus),
         pad: ui.Insets.xy(12.0, 6.0),
     })
     let btn_done_st = v.style(ui.Style {
-        bg: .Some(c_bar()),
+        bg: .Some(p.bar),
         radius: 6.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(12.0, 6.0),
     })
-    let btn_t = v.style(ui.Style { color: .Some(c_accent()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
-    let done_t = v.style(ui.Style { color: .Some(c_ok()), font: mono_font(f, 10.5, true), text_trim: .Cap })
+    let btn_t = v.style(ui.Style { color: .Some(p.accent), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let done_t = v.style(ui.Style { color: .Some(p.ok), font: mono_font(f, 10.5, true), text_trim: .Cap })
     let apps = store_catalog()
 
     v.col("store_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -640,34 +665,57 @@ fn draw_store_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_settings_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let mono_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, false) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let mono_t = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 11.0, false) })
     let card_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
+        bg: .Some(p.surface),
         radius: 8.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(12.0),
     })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_bar()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.bar),
+        hover_bg: .Some(p.hover),
         radius: 6.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(10.0, 6.0),
     })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let btn_on = v.style(ui.Style {
+        bg: .Some(p.accent_soft),
+        hover_bg: .Some(p.active),
+        radius: 6.0,
+        border_w: 0.8,
+        border: .Some(p.border_focus),
+        pad: ui.Insets.xy(10.0, 6.0),
+    })
+    let in_st = v.style(ui.Style {
+        bg: .Some(p.canvas),
+        radius: 6.0,
+        border_w: 0.5,
+        border: .Some(p.border),
+        pad: ui.Insets.xy(8.0, 0.0),
+    })
+    let fld_st = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()),
+        color: .Some(p.ink),
+        caret_ink: .Some(p.accent),
+        font: mono_font(f, 11.0, false),
+        pad: ui.Insets.zero(),
+    })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let btn_on_t = v.style(ui.Style { color: .Some(p.accent), font: ui_font(f, 11.5, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD), text_trim: .Cap })
 
     v.scroll("set_scr", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.4.2 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.5.0 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
                 v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
@@ -681,7 +729,54 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
             v.col("set_desk", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
-                v.text("set_desk_t", "Personalization & Taskbar", title_t)
+                v.text("set_desk_t", "Personalization, Theme & Wallpaper", title_t)
+                v.row("set_theme_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.text("set_th_l", "Mode:", sub_t)
+                    let is_dark = s.config.theme_mode != "light"
+                    v.row("set_th_d", ui.Box { w: .Hug, h: .Hug, style: if is_dark { btn_on } else { btn_st } }) { mut v =>
+                        v.on_click(.SetThemeMode("dark"))
+                        v.text("set_th_dt", "Dark", if is_dark { btn_on_t } else { btn_t })
+                    }
+                    v.row("set_th_lt", ui.Box { w: .Hug, h: .Hug, style: if !is_dark { btn_on } else { btn_st } }) { mut v =>
+                        v.on_click(.SetThemeMode("light"))
+                        v.text("set_th_ltt", "Light", if !is_dark { btn_on_t } else { btn_t })
+                    }
+                    v.spacer("set_th_sp", .Fixed(8.0), .Fixed(1.0))
+                    v.text("set_acc_l", "Accent:", sub_t)
+                    for i in 0..ACCENT_KEYS.len() {
+                        let ak = ACCENT_KEYS[i]
+                        let sel = s.config.accent_color == ak
+                        let sw_st = v.style(ui.Style {
+                            bg: .Some(ui.Color.from_rgb(accent_rgb(ak), 1.0)),
+                            corners: .Circle,
+                            border_w: if sel { 2.0 } else { 0.8 },
+                            border: .Some(if sel { p.ink } else { p.border }),
+                        })
+                        v.row("sw_${i}", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: sw_st }) { mut v =>
+                            v.on_click(.SetAccentColor(ak.clone()))
+                            v.describe_click_label(ACCENT_LABELS[i])
+                        }
+                    }
+                }
+                v.row("set_wp_r", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    for i in 0..WP_KEYS.len() {
+                        let wk = WP_KEYS[i]
+                        let sel = s.config.wallpaper == wk
+                        v.row("wpk_${i}", ui.Box { w: .Hug, h: .Hug, style: if sel { btn_on } else { btn_st } }) { mut v =>
+                            v.on_click(.SetWallpaper(wk.clone()))
+                            v.text("wpkt_${i}", WP_LABELS[i], if sel { btn_on_t } else { btn_t })
+                        }
+                    }
+                }
+                v.row("set_wpc_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    v.row("set_wpc_b", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center, style: in_st }) { mut v =>
+                        v.field("set_wpc_in", "Custom wallpaper path (PNG/JPG)...", s.custom_wp_input, ui.FieldSpec { w: .Fill, h: .Fixed(22.0), style: fld_st }, { move val => Msg.SetCustomWpInput { value: move val } })
+                    }
+                    v.row("set_wpc_go", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.ApplyCustomWallpaper)
+                        v.text("set_wpc_got", "Apply", btn_t)
+                    }
+                }
                 v.row("set_desk_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_align", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.ToggleTaskbarAlign)
@@ -731,60 +826,48 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
+fn draw_installer_body(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let mono_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, false) })
-    let warn_t = v.style(ui.Style { color: .Some(c_warn()), font: ui_font(f, 11.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let ok_t = v.style(ui.Style { color: .Some(c_ok()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 11.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let mono_t = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 11.0, false) })
+    let warn_t = v.style(ui.Style { color: .Some(p.warn), font: ui_font(f, 11.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let ok_t = v.style(ui.Style { color: .Some(p.ok), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
     let card_st = v.style(ui.Style {
-        bg: .Some(c_surface()),
+        bg: .Some(p.surface),
         radius: 8.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(12.0),
     })
     let btn_st = v.style(ui.Style {
-        bg: .Some(c_bar()),
-        hover_bg: .Some(c_hover()),
+        bg: .Some(p.bar),
+        hover_bg: .Some(p.hover),
         radius: 6.0,
         border_w: 0.5,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(10.0, 6.0),
     })
     let btn_on = v.style(ui.Style {
-        bg: .Some(c_accent_soft()),
-        hover_bg: .Some(c_active()),
+        bg: .Some(p.accent_soft),
+        hover_bg: .Some(p.active),
         radius: 6.0,
         border_w: 0.6,
-        border: .Some(c_border_focus()),
+        border: .Some(p.border_focus),
         pad: ui.Insets.xy(10.0, 6.0),
     })
     let pri_st = v.style(ui.Style {
-        bg: .Some(c_accent()),
+        bg: .Some(p.accent),
         hover_bg: .Some(ui.Color.from_rgb(0x7AB0FF, 1.0)),
         radius: 6.0,
         pad: ui.Insets.xy(14.0, 7.0),
     })
-    let in_st = v.style(ui.Style {
-        bg: .Some(c_canvas()),
-        radius: 6.0,
-        border_w: 0.5,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(8.0, 0.0),
-    })
-    let fld_st = v.style(ui.Style {
-        bg: .Some(ui.Color.clear()),
-        color: .Some(c_ink()),
-        caret_ink: .Some(c_accent()),
-        font: mono_font(f, 11.5, false),
-        pad: ui.Insets.zero(),
-    })
-    let row_st = v.style(ui.Style { hover_bg: .Some(c_hover()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let row_on = v.style(ui.Style { bg: .Some(c_accent_soft()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
+    let in_st = v.style(ui.Style { bg: .Some(p.canvas), radius: 6.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(8.0, 0.0) })
+    let fld_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(p.ink), caret_ink: .Some(p.accent), font: mono_font(f, 11.5, false), pad: ui.Insets.zero() })
+    let row_st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let row_on = v.style(ui.Style { bg: .Some(p.accent_soft), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM), text_trim: .Cap })
     let pri_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x0A0A0D, 1.0)), font: ui_font(f, 12.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD), text_trim: .Cap })
     let is_erase = s.inst_mode == "erase"
 
@@ -792,7 +875,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("inst_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("inst_hdr_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.row("inst_hdr_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("inst_title", "Install StratumOS 0.4.2 to Disk", title_t)
+                    v.text("inst_title", "Install StratumOS 0.5.0 to Disk", title_t)
                     v.space()
                     v.row("inst_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.RefreshDisks)
@@ -810,7 +893,6 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
                     }
                 }
             }
-
             if is_erase {
                 v.col("inst_disk_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                     v.text("inst_d_t", "Target Disk", title_t)
@@ -838,25 +920,24 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
                     v.text("inst_ep_l", "EFI Partition (kept untouched, FAT32): ${if s.inst_efi_part.is_empty() { "none" } else { s.inst_efi_part }}", mono_t)
                     let pcap = if s.inst_parts.len() > 10 { 10 } else { s.inst_parts.len() }
                     for i in 0..pcap {
-                        let p = s.inst_parts[i]
-                        let is_r = s.inst_root_part == p.path
-                        let is_e = s.inst_efi_part == p.path
+                        let part = s.inst_parts[i]
+                        let is_r = s.inst_root_part == part.path
+                        let is_e = s.inst_efi_part == part.path
                         v.row("ipt_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: if is_r || is_e { row_on } else { row_st } }) { mut v =>
-                            v.text("iptp_${i}", "${p.path} (${p.size} ${p.fstype})", mono_t)
+                            v.text("iptp_${i}", "${part.path} (${part.size} ${part.fstype})", mono_t)
                             v.space()
                             v.row("iptr_${i}", ui.Box { w: .Hug, h: .Hug, style: if is_r { btn_on } else { btn_st } }) { mut v =>
-                                v.on_click(.SelectRootPart(p.path.clone()))
+                                v.on_click(.SelectRootPart(part.path.clone()))
                                 v.text("iptrt_${i}", "Root", btn_t)
                             }
                             v.row("ipte_${i}", ui.Box { w: .Hug, h: .Hug, style: if is_e { btn_on } else { btn_st } }) { mut v =>
-                                v.on_click(.SelectEfiPart(p.path.clone()))
+                                v.on_click(.SelectEfiPart(part.path.clone()))
                                 v.text("iptet_${i}", "EFI", btn_t)
                             }
                         }
                     }
                 }
             }
-
             v.col("inst_acct_c", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
                 v.text("inst_a_t", "Account & System", title_t)
                 v.row("inst_a_r1", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -887,26 +968,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.row("inst_tz_p", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                    v.row("tz_utc", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
-                        v.on_click(.SetInstTz { value: "UTC" })
-                        v.text("tz_utct", "UTC", sub_t)
-                    }
-                    v.row("tz_ccs", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
-                        v.on_click(.SetInstTz { value: "America/Caracas" })
-                        v.text("tz_ccst", "Caracas", sub_t)
-                    }
-                    v.row("tz_ny", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
-                        v.on_click(.SetInstTz { value: "America/New_York" })
-                        v.text("tz_nyt", "New York", sub_t)
-                    }
-                    v.row("tz_mad", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
-                        v.on_click(.SetInstTz { value: "Europe/Madrid" })
-                        v.text("tz_madt", "Madrid", sub_t)
-                    }
-                }
             }
-
             v.rect("inst_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("inst_act_r", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
                 if !s.inst_status.is_empty() {
@@ -920,9 +982,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
                     }
                 } else {
                     v.row("inst_go", ui.Box { w: .Hug, h: .Hug, style: if s.inst_busy { btn_st } else { pri_st } }) { mut v =>
-                        if !s.inst_busy {
-                            v.on_click(.RequestInstall)
-                        }
+                        if !s.inst_busy { v.on_click(.RequestInstall) }
                         v.text("inst_got", if s.inst_busy { "Installing..." } else { "Install StratumOS" }, if s.inst_busy { btn_t } else { pri_t })
                     }
                 }
@@ -931,171 +991,358 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, mut v: ui.View<Msg>) {
+fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
     let focused = s.wm.focused_id == w.id
     let frame_st = v.style(ui.Style {
-        bg: .Some(c_win_bg()),
+        bg: .Some(p.win_bg),
         radius: 10.0,
         clip_children: true,
         border_w: if focused { 1.0 } else { 0.6 },
-        border: .Some(if focused { c_border_focus() } else { c_border() }),
+        border: .Some(if focused { p.border_focus } else { p.border }),
+        shadow_blur: if floating { if focused { 20.0 } else { 10.0 } } else { 0.0 },
+        shadow_dy: if floating { if focused { 8.0 } else { 4.0 } } else { 0.0 },
+        shadow_alpha: if floating { if focused { p.shadow_alpha } else { p.shadow_alpha * 0.55 } } else { 0.0 },
     })
     let hdr_st = v.style(ui.Style {
-        bg: .Some(if focused { c_win_hdr_focus() } else { c_win_hdr() }),
+        bg: .Some(if focused { p.win_hdr_focus } else { p.win_hdr }),
         pad: ui.Insets.xy(10.0, 0.0),
     })
-    let seam_st = v.style(ui.Style { bg: .Some(c_seam()) })
-    let dot_st = v.style(ui.Style { bg: .Some(if focused { c_accent() } else { c_ink_muted() }), corners: .Circle })
+    let seam_st = v.style(ui.Style { bg: .Some(p.seam) })
     let title_t = v.style(ui.Style {
-        color: .Some(if focused { c_ink() } else { c_ink_sub() }),
+        color: .Some(if focused { p.ink } else { p.ink_sub }),
         font: ui_font(f, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
         text_trim: .Cap,
     })
-    let ctl_st = v.style(ui.Style {
-        hover_bg: .Some(c_hover()),
-        radius: 5.0,
-    })
-    let ctl_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 11.0, false), text_trim: .Cap })
-    let cls_st = v.style(ui.Style {
-        hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.25)),
-        radius: 5.0,
-    })
-
+    let ctl_st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 5.0 })
+    let cls_st = v.style(ui.Style { hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.85)), radius: 5.0 })
+    let ctl_ink = if focused { p.ink_sub } else { p.ink_muted }
     let win_id = w.id
+    let snap_open = s.snap_menu_win == win_id
+
     let resize_grip_st = v.style(ui.Style {
-        bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.10)),
-        hover_bg: .Some(c_accent_soft()),
-        radius: 4.0,
+        bg: .Some(p.border),
+        hover_bg: .Some(p.accent_soft),
+        radius: 3.0,
     })
+    let edge_st = v.style(ui.Style { hover_bg: .Some(p.accent_soft) })
+
     v.stack("win_wrap_${win_id}", ui.Box { w: .Fill, h: .Fill, style: frame_st }) { mut v =>
-    v.col("win_${win_id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.row("wh_${win_id}", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 7.0, align: .Center, style: hdr_st }) { mut v =>
-            v.on_click(.FocusWindow(win_id))
-            if floating {
-                v.on_drag({ ev =>
-                    if ev.kind is .Start {
-                        .Some(Msg.DragFloatStart(win_id))
-                    } else if ev.kind is .Move {
-                        .Some(Msg.DragFloat { id: win_id, dx: ev.dx, dy: ev.dy })
-                    } else if ev.kind is .End || ev.kind is .Cancel {
-                        .Some(Msg.DragFloatEnd)
-                    } else {
-                        .None
+        v.col("win_${win_id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("wh_${win_id}", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 7.0, align: .Center, style: hdr_st }) { mut v =>
+                v.on_click(.FocusWindow(win_id))
+                v.on_input { move ev =>
+                    match ev.kind {
+                        .Down { button: .Left, clicks: 2u32 } => .Send(Msg.ToggleMaximize(win_id)),
+                        _ => .Pass,
                     }
+                }
+                if floating {
+                    v.on_drag({ ev =>
+                        if ev.kind is .Start {
+                            .Some(Msg.DragFloatStart(win_id))
+                        } else if ev.kind is .Move {
+                            .Some(Msg.DragFloatMove { id: win_id, dx: ev.dx, dy: ev.dy, ptr_x: ev.x, ptr_y: ev.y })
+                        } else if ev.kind is .End || ev.kind is .Cancel {
+                            .Some(Msg.DragFloatEnd)
+                        } else {
+                            .None
+                        }
+                    })
+                }
+                icon_app(w.kind, "wi_${win_id}", 14.0, if focused { p.accent } else { p.ink_muted }, mut v)
+                v.text("wt_${win_id}", w.title, title_t)
+                v.space()
+                v.row("wsnp_${win_id}", ui.Box { w: .Fixed(24.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                    v.on_click(.ToggleSnapMenu(win_id))
+                    v.describe_click_label("Snap Layouts")
+                    icon_snap_grid("wsnpi_${win_id}", 12.0, if snap_open { p.accent } else { ctl_ink }, mut v)
+                }
+                v.row("wmn_${win_id}", ui.Box { w: .Fixed(26.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                    v.on_click(.MinimizeWindow(win_id))
+                    v.describe_click_label("Minimize")
+                    icon_win_min("wmni_${win_id}", 11.0, ctl_ink, mut v)
+                }
+                v.row("wmx_${win_id}", ui.Box { w: .Fixed(26.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
+                    v.on_click(.ToggleMaximize(win_id))
+                    v.describe_click_label("Maximize")
+                    if w.maximized {
+                        icon_win_restore("wmxi_${win_id}", 11.0, ctl_ink, mut v)
+                    } else {
+                        icon_win_max("wmxi_${win_id}", 11.0, ctl_ink, mut v)
+                    }
+                }
+                v.row("wcl_${win_id}", ui.Box { w: .Fixed(26.0), h: .Fixed(22.0), align: .Center, justify: .Center, style: cls_st }) { mut v =>
+                    v.on_click(.CloseWindow(win_id))
+                    v.describe_click_label("Close")
+                    icon_win_close("wcli_${win_id}", 11.0, ctl_ink, mut v)
+                }
+            }
+            v.rect("wsep_${win_id}", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+            match w.kind {
+                .Terminal => draw_terminal_body(s, p, mut v),
+                .Files => draw_files_body(s, p, mut v),
+                .Editor => draw_editor_body(s, p, mut v),
+                .Monitor => draw_monitor_body(s, p, mut v),
+                .Store => draw_store_body(s, p, mut v),
+                .Settings => draw_settings_body(s, p, mut v),
+                .Installer => draw_installer_body(s, p, mut v),
+            }
+        }
+        if snap_open {
+            let pop_st = v.style(ui.Style {
+                overlay: true,
+                bg: .Some(p.win_hdr_focus),
+                radius: 10.0,
+                border_w: 0.8,
+                border: .Some(p.border_focus),
+                pad: ui.Insets.all(10.0),
+                shadow_blur: 16.0,
+                shadow_dy: 6.0,
+                shadow_alpha: p.shadow_alpha,
+                fade_enter: true,
+                enter_dy: -4.0,
+            })
+            let item_st = v.style(ui.Style { hover_bg: .Some(p.hover), radius: 5.0, pad: ui.Insets.all(3.0) })
+            let pop_layer = v.style(ui.Style {
+                overlay: true,
+                blocks_input: false,
+                pad: ui.Insets { left: 0.0, top: 38.0, right: 10.0, bottom: 0.0, specified: true },
+            })
+            v.col("snp_l_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Start, style: pop_layer }) { mut v =>
+                v.col("snp_p_${win_id}", ui.Box { w: .Hug, h: .Hug, gap: 6.0, style: pop_st }) { mut v =>
+                    v.row("snp_r1_${win_id}", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.row("snpl_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .Left })
+                            draw_snap_mini("l_${win_id}", .Left, p, mut v)
+                        }
+                        v.row("snpr_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .Right })
+                            draw_snap_mini("r_${win_id}", .Right, p, mut v)
+                        }
+                        v.row("snpf_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .Full })
+                            draw_snap_mini("f_${win_id}", .Full, p, mut v)
+                        }
+                    }
+                    v.row("snp_r2_${win_id}", ui.Box { w: .Hug, h: .Hug, gap: 6.0 }) { mut v =>
+                        v.row("snptl_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .TopLeft })
+                            draw_snap_mini("tl_${win_id}", .TopLeft, p, mut v)
+                        }
+                        v.row("snptr_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .TopRight })
+                            draw_snap_mini("tr_${win_id}", .TopRight, p, mut v)
+                        }
+                        v.row("snpbl_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .BottomLeft })
+                            draw_snap_mini("bl_${win_id}", .BottomLeft, p, mut v)
+                        }
+                        v.row("snpbr_${win_id}", ui.Box { w: .Hug, h: .Hug, style: item_st }) { mut v =>
+                            v.on_click(.ApplySnap { id: win_id, side: .BottomRight })
+                            draw_snap_mini("br_${win_id}", .BottomRight, p, mut v)
+                        }
+                    }
+                }
+            }
+        }
+        if floating {
+            // Right edge resize strip
+            v.col("wrs_rl_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                v.rect("wrs_r_${win_id}", ui.Box { w: .Fixed(5.0), h: .Fill, style: edge_st })
+                v.on_drag({ ev =>
+                    if ev.kind is .Start { .Some(Msg.ResizeEdgeStart { id: win_id, edge: "r" }) }
+                    else if ev.kind is .Move { .Some(Msg.ResizeEdgeMove { id: win_id, dx: ev.dx, dy: ev.dy }) }
+                    else if ev.kind is .End || ev.kind is .Cancel { .Some(Msg.DragFloatEnd) }
+                    else { .None }
                 })
             }
-            v.rect("wd_${win_id}", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st })
-            v.text("wt_${win_id}", w.title, title_t)
-            v.space()
-            if floating {
-                v.row("wml_${win_id}", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
-                    v.on_click(.SnapFocused(.Left))
-                    v.text("wmlt_${win_id}", "L", ctl_t)
-                }
-                v.row("wmr_${win_id}", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
-                    v.on_click(.SnapFocused(.Right))
-                    v.text("wmrt_${win_id}", "R", ctl_t)
-                }
-            }
-            v.row("wmn_${win_id}", ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
-                v.on_click(.MinimizeWindow(win_id))
-                v.text("wmnt_${win_id}", "_", ctl_t)
-            }
-            v.row("wmx_${win_id}", ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: ctl_st }) { mut v =>
-                v.on_click(.ToggleMaximize(win_id))
-                v.text("wmxt_${win_id}", if w.maximized { "-" } else { "[]" }, ctl_t)
-            }
-            v.row("wcl_${win_id}", ui.Box { w: .Fixed(22.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: cls_st }) { mut v =>
-                v.on_click(.CloseWindow(win_id))
-                v.text("wclt_${win_id}", "x", ctl_t)
-            }
-        }
-        v.rect("wsep_${win_id}", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
-        match w.kind {
-            .Terminal => draw_terminal_body(s, mut v),
-            .Files => draw_files_body(s, mut v),
-            .Editor => draw_editor_body(s, mut v),
-            .Monitor => draw_monitor_body(s, mut v),
-            .Store => draw_store_body(s, mut v),
-            .Settings => draw_settings_body(s, mut v),
-            .Installer => draw_installer_body(s, mut v),
-        }
-    }
-    if floating {
-        v.col("wrs_l_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(2.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
-            v.row("wrs_${win_id}", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: resize_grip_st }) { mut v =>
+            // Bottom edge resize strip
+            v.col("wrs_bl_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                v.rect("wrs_b_${win_id}", ui.Box { w: .Fill, h: .Fixed(5.0), style: edge_st })
                 v.on_drag({ ev =>
-                    if ev.kind is .Start {
-                        .Some(Msg.DragFloatStart(win_id))
-                    } else if ev.kind is .Move {
-                        .Some(Msg.ResizeFloat { id: win_id, dw: ev.dx, dh: ev.dy })
-                    } else if ev.kind is .End || ev.kind is .Cancel {
-                        .Some(Msg.DragFloatEnd)
-                    } else {
-                        .None
-                    }
+                    if ev.kind is .Start { .Some(Msg.ResizeEdgeStart { id: win_id, edge: "b" }) }
+                    else if ev.kind is .Move { .Some(Msg.ResizeEdgeMove { id: win_id, dx: ev.dx, dy: ev.dy }) }
+                    else if ev.kind is .End || ev.kind is .Cancel { .Some(Msg.DragFloatEnd) }
+                    else { .None }
                 })
             }
+            // Bottom-right corner grip
+            v.col("wrs_l_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(2.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                v.row("wrs_${win_id}", ui.Box { w: .Fixed(11.0), h: .Fixed(11.0), style: resize_grip_st }) { mut v =>
+                    v.on_drag({ ev =>
+                        if ev.kind is .Start { .Some(Msg.ResizeEdgeStart { id: win_id, edge: "br" }) }
+                        else if ev.kind is .Move { .Some(Msg.ResizeEdgeMove { id: win_id, dx: ev.dx, dy: ev.dy }) }
+                        else if ev.kind is .End || ev.kind is .Cancel { .Some(Msg.DragFloatEnd) }
+                        else { .None }
+                    })
+                }
+            }
         }
-    }
     }
 }
 
-fn draw_stage(s: AppState, mut v: ui.View<Msg>) {
+fn draw_desktop_icons(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let f = s.fonts_loaded
-    let ws_ids = s.wm.visible_workspace_windows(s.wm.active_workspace)
-    let stage_st = v.style(ui.Style { bg: .Some(c_canvas()), pad: ui.Insets.all(8.0) })
-    if ws_ids.len() == 0 {
-        let emp_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: ui_font(f, 14.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-        let cta_st = v.style(ui.Style {
-            bg: .Some(c_surface()),
-            hover_bg: .Some(c_hover()),
-            radius: 8.0,
-            border_w: 0.6,
-            border: .Some(c_border()),
-            pad: ui.Insets.xy(14.0, 8.0),
-        })
-        let cta_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-        v.col("stage_empty", ui.Box { w: .Fill, h: .Fill, gap: 12.0, align: .Center, justify: .Center, style: stage_st }) { mut v =>
-            v.text("emp_t", "Workspace ${s.wm.active_workspace} is empty", emp_t)
-            v.row("emp_open", ui.Box { w: .Hug, h: .Hug, style: cta_st }) { mut v =>
-                v.on_click(.OpenPalette)
-                v.text("emp_ot", "Open Command Palette (Ctrl+K)", cta_t)
-            }
-        }
-        return
-    }
+    let icon_cap = if s.desktop_items.len() > 14 { 14 } else { s.desktop_items.len() }
+    let col_max: u64 = 7
+    let num_cols = if icon_cap == 0 { 0 } else { (icon_cap + col_max - 1) / col_max }
+    let layer_st = v.style(ui.Style { pad: ui.Insets.all(14.0), blocks_input: false })
+    let lbl_t = v.style(ui.Style {
+        color: .Some(p.desktop_icon_ink),
+        font: ui_font(f, 11.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM),
+        text_align: .Some(.Center),
+    })
+    let lbl_pill = v.style(ui.Style {
+        bg: .Some(p.desktop_icon_bg),
+        radius: 4.0,
+        pad: ui.Insets.xy(5.0, 2.0),
+    })
 
-    if s.wm.has_maximized(s.wm.active_workspace) is .Some(mid) {
-        if s.wm.window_by_id(mid) is .Some(mw) {
-            v.col("stage_max", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
-                draw_window_frame(s, mw, false, mut v)
-            }
-            return
-        }
-    }
-
-    match s.wm.layout {
-        .Tiling => {
-            if ws_ids.len() == 1 {
-                if s.wm.window_by_id(ws_ids[0]) is .Some(w0) {
-                    v.col("stage_t1", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
-                        draw_window_frame(s, w0, false, mut v)
-                    }
-                }
-            } else {
-                v.row("stage_tile", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: stage_st }) { mut v =>
-                    if s.wm.window_by_id(ws_ids[0]) is .Some(master) {
-                        v.col("tile_master", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                            draw_window_frame(s, master, false, mut v)
+    v.row("desk_icons", ui.Box { w: .Fill, h: .Fill, gap: 10.0, align: .Start, justify: .Start, style: layer_st }) { mut v =>
+        for ci in 0..num_cols {
+            v.col("dc_${ci}", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }) { mut v =>
+                let start = ci * col_max
+                let end = if start + col_max < icon_cap { start + col_max } else { icon_cap }
+                for i in start..end {
+                    let item = s.desktop_items[i]
+                    let sel = s.desktop_selected == item.key
+                    let tile_st = v.style(ui.Style {
+                        bg: .Some(if sel { p.accent_soft } else { ui.Color.clear() }),
+                        hover_bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.14)),
+                        radius: 8.0,
+                        border_w: if sel { 0.8 } else { 0.0 },
+                        border: .Some(if sel { p.border_focus } else { ui.Color.clear() }),
+                        pad: ui.Insets.xy(4.0, 6.0),
+                    })
+                    let badge_st = v.style(ui.Style {
+                        bg: .Some(p.desktop_icon_bg),
+                        radius: 10.0,
+                        border_w: 0.5,
+                        border: .Some(ui.Color.from_rgb(0xFFFFFF, 0.14)),
+                    })
+                    let short_lbl = if item.label.len() > 11 { "${item.label[0..9]}.." } else { item.label }
+                    v.col("di_${i}", ui.Box { w: .Fixed(84.0), h: .Hug, gap: 5.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                        v.on_click(.DesktopSelect(item.key.clone()))
+                        v.on_input { move ev =>
+                            match ev.kind {
+                                .Down { button: .Left, clicks: 2u32 } => .Send(Msg.DesktopOpen(item.key.clone())),
+                                _ => .Pass,
+                            }
+                        }
+                        v.row("dib_${i}", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), align: .Center, justify: .Center, style: badge_st }) { mut v =>
+                            if item.app_kind is .Some(ak) {
+                                icon_app(ak, "dii_${i}", 22.0, p.desktop_icon_ink, mut v)
+                            } else if item.kind == "dir" {
+                                icon_folder("dii_${i}", 22.0, p.desktop_icon_ink, p.accent, mut v)
+                            } else {
+                                icon_editor("dii_${i}", 20.0, p.desktop_icon_ink, mut v)
+                            }
+                        }
+                        v.row("dilp_${i}", ui.Box { w: .Hug, h: .Hug, style: lbl_pill }) { mut v =>
+                            v.text("dil_${i}", short_lbl, lbl_t)
                         }
                     }
-                    v.col("tile_stack", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-                        for i in 1..ws_ids.len() {
-                            if s.wm.window_by_id(ws_ids[i]) is .Some(sw) {
-                                v.col("ts_${sw.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                                    draw_window_frame(s, sw, false, mut v)
+                }
+            }
+        }
+    }
+}
+
+fn draw_stage(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
+    let ws_ids = s.wm.visible_workspace_windows(s.wm.active_workspace)
+    let grad_st = v.style(ui.Style {
+        bg: .Some(p.canvas),
+        clip_children: true,
+        gradient: .Some(ui.Gradient { from: p.canvas, to: p.canvas_to, vertical: true, rim_alpha: 0.0 }),
+    })
+    let win_pad = v.style(ui.Style { pad: ui.Insets.all(8.0), blocks_input: false })
+
+    v.stack("stage_root", ui.Box { w: .Fill, h: .Fill, style: grad_st }) { mut v =>
+        // Wallpaper image (when loaded)
+        if !s.wp_tex.is_none() {
+            v.image("stage_wp", ui.Size { w: s.stage_w, h: s.stage_h }, s.wp_tex)
+        }
+        // Desktop click / right-click surface
+        v.col("desk_bg_hit", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+            v.on_click(.DesktopSelect(""))
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button: .Right, clicks: _ } => .Send(Msg.OpenDesktopContext { x: ev.x, y: ev.y }),
+                    _ => .Pass,
+                }
+            }
+        }
+        // Desktop icons (visible in Floating mode or empty workspace)
+        if s.wm.layout == .Floating || ws_ids.len() == 0 {
+            draw_desktop_icons(s, p, mut v)
+        }
+        // Snap drag preview overlay
+        if s.drag_snap_preview is .Some(side) {
+            let sr = wm.snap_rect(side, s.stage_w, s.stage_h)
+            let prev_pad = v.style(ui.Style {
+                pad: ui.Insets { left: sr.x, top: sr.y, right: 0.0, bottom: 0.0, specified: true },
+                blocks_input: false,
+            })
+            let prev_box = v.style(ui.Style {
+                bg: .Some(p.accent_soft),
+                radius: 10.0,
+                border_w: 1.5,
+                border: .Some(p.accent),
+                blocks_input: false,
+            })
+            v.row("snap_prev_l", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: prev_pad }) { mut v =>
+                v.rect("snap_prev_b", ui.Box { w: .Fixed(sr.w), h: .Fixed(sr.h), style: prev_box })
+            }
+        }
+        // Windows layer
+        if s.wm.has_maximized(s.wm.active_workspace) is .Some(mid) {
+            if s.wm.window_by_id(mid) is .Some(mw) {
+                v.col("stage_max", ui.Box { w: .Fill, h: .Fill, style: win_pad }) { mut v =>
+                    draw_window_frame(s, mw, false, p, mut v)
+                }
+            }
+        } else if ws_ids.len() > 0 {
+            match s.wm.layout {
+                .Tiling => {
+                    if ws_ids.len() == 1 {
+                        if s.wm.window_by_id(ws_ids[0]) is .Some(w0) {
+                            v.col("stage_t1", ui.Box { w: .Fill, h: .Fill, style: win_pad }) { mut v =>
+                                draw_window_frame(s, w0, false, p, mut v)
+                            }
+                        }
+                    } else {
+                        v.row("stage_tile", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: win_pad }) { mut v =>
+                            if s.wm.window_by_id(ws_ids[0]) is .Some(master) {
+                                v.col("tile_master", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                    draw_window_frame(s, master, false, p, mut v)
+                                }
+                            }
+                            v.col("tile_stack", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+                                for i in 1..ws_ids.len() {
+                                    if s.wm.window_by_id(ws_ids[i]) is .Some(sw) {
+                                        v.col("ts_${sw.id}", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                            draw_window_frame(s, sw, false, p, mut v)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .Floating => {
+                    v.stack("stage_float", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+                        for id in ws_ids {
+                            if s.wm.window_by_id(id) is .Some(fw) {
+                                let r = fw.float_rect
+                                let pad = v.style(ui.Style {
+                                    pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0, specified: true },
+                                    blocks_input: false,
+                                })
+                                v.row("fl_pos_${id}", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: pad }) { mut v =>
+                                    v.col("fl_box_${id}", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v =>
+                                        draw_window_frame(s, fw, true, p, mut v)
+                                    }
                                 }
                             }
                         }
@@ -1103,61 +1350,178 @@ fn draw_stage(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
         }
-        .Floating => {
-            v.stack("stage_float", ui.Box { w: .Fill, h: .Fill, style: stage_st }) { mut v =>
-                for id in ws_ids {
-                    if s.wm.window_by_id(id) is .Some(fw) {
-                        let r = fw.float_rect
-                        let pad = v.style(ui.Style {
-                            pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0, specified: true },
-                            blocks_input: false,
-                        })
-                        v.row("fl_pos_${id}", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: pad }) { mut v =>
-                            v.col("fl_box_${id}", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h) }) { mut v =>
-                                draw_window_frame(s, fw, true, mut v)
-                            }
-                        }
-                    }
-                }
+    }
+}
+
+fn draw_desktop_context_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
+    if !s.ctx_menu_open { return }
+    let f = s.fonts_loaded
+    let bg_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.01)) })
+    let layer_st = v.style(ui.Style {
+        overlay: true,
+        blocks_input: false,
+        pad: ui.Insets { left: s.ctx_x, top: s.ctx_y, right: 0.0, bottom: 0.0, specified: true },
+    })
+    let card_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(p.win_hdr_focus),
+        radius: 10.0,
+        border_w: 0.8,
+        border: .Some(p.border),
+        pad: ui.Insets.all(6.0),
+        shadow_blur: 18.0,
+        shadow_dy: 6.0,
+        shadow_alpha: p.shadow_alpha,
+        fade_enter: true,
+        enter_dy: 4.0,
+    })
+    let item_st = v.style(ui.Style { overlay: true, hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(p.seam) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+
+    v.col("ctx_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.CloseDesktopContext)
+    }
+    v.col("ctx_layer", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .Start, style: layer_st }) { mut v =>
+        v.col("ctx_card", ui.Box { w: .Fixed(214.0), h: .Hug, gap: 2.0, style: card_st }) { mut v =>
+            v.on_click(.Noop)
+            v.key(.Escape, ui.Mods {}, .CloseDesktopContext)
+            v.row("ctx_nf", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.DesktopNewFolder)
+                v.text("ctx_nft", "New Folder", lbl_t)
+            }
+            v.row("ctx_tm", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.DesktopOpenTerminalHere)
+                v.text("ctx_tmt", "Open Terminal Here", lbl_t)
+            }
+            v.row("ctx_rf", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.DesktopRefresh)
+                v.text("ctx_rft", "Refresh Desktop", lbl_t)
+            }
+            v.rect("ctx_d1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
+            v.row("ctx_ly", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.ToggleLayout)
+                let ly_lbl = match s.wm.layout { .Tiling => "Switch to Floating", .Floating => "Switch to Tiling" }
+                v.text("ctx_lyt", ly_lbl, lbl_t)
+            }
+            v.row("ctx_th", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.ToggleThemeMode)
+                let th_lbl = if s.config.theme_mode == "light" { "Switch to Dark Theme" } else { "Switch to Light Theme" }
+                v.text("ctx_tht", th_lbl, lbl_t)
+            }
+            v.row("ctx_ps", ui.Box { w: .Fill, align: .Center, style: item_st }) { mut v =>
+                v.on_click(.OpenApp(.Settings))
+                v.text("ctx_pst", "Personalize", lbl_t)
             }
         }
     }
 }
 
-fn draw_palette(s: AppState, mut v: ui.View<Msg>) {
+fn draw_alt_tab_switcher(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
+    if !s.alt_tab_open { return }
+    let f = s.fonts_loaded
+    let n_int = s.wm.windows.len()
+    let n_ext = s.ext_windows.len()
+    let total = n_int + n_ext
+    if total == 0 { return }
+
+    let bg_st = v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
+    let card_st = v.style(ui.Style {
+        overlay: true,
+        bg: .Some(p.win_hdr_focus),
+        radius: 14.0,
+        border_w: 0.8,
+        border: .Some(p.border_focus),
+        pad: ui.Insets.all(16.0),
+        shadow_blur: 24.0,
+        shadow_dy: 10.0,
+        shadow_alpha: p.shadow_alpha,
+        fade_enter: true,
+        enter_dy: 6.0,
+    })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let hint_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.0, false) })
+
+    v.col("at_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
+        v.on_click(.CloseAltTab)
+    }
+    v.col("at_layer", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: layer_st }) { mut v =>
+        v.col("at_card", ui.Box { w: .Hug, h: .Hug, gap: 10.0, align: .Center, style: card_st }) { mut v =>
+            v.key(.Escape, ui.Mods {}, .CloseAltTab)
+            v.key(.Enter, ui.Mods {}, .AltTabConfirm)
+            v.row("at_row", ui.Box { w: .Hug, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                let cap = if total > 8 { 8 } else { total }
+                for i in 0..cap {
+                    let sel = i == s.alt_tab_idx
+                    let tile_st = v.style(ui.Style {
+                        overlay: true,
+                        bg: .Some(if sel { p.accent_soft } else { p.surface }),
+                        hover_bg: .Some(p.hover),
+                        radius: 10.0,
+                        border_w: if sel { 1.2 } else { 0.5 },
+                        border: .Some(if sel { p.accent } else { p.border }),
+                        pad: ui.Insets.xy(12.0, 12.0),
+                    })
+                    v.col("att_${i}", ui.Box { w: .Fixed(108.0), h: .Fixed(80.0), gap: 8.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
+                        v.on_click(.AltTabSelect(i))
+                        if i < n_int {
+                            let w = s.wm.windows[i]
+                            icon_app(w.kind, "ati_${i}", 24.0, if sel { p.accent } else { p.ink }, mut v)
+                            v.text("atl_${i}", w.title, lbl_t)
+                        } else {
+                            let ew = s.ext_windows[i - n_int]
+                            let st = if ew.title.len() > 12 { "${ew.title[0..10]}.." } else { ew.title }
+                            icon_ext_window("ati_${i}", 24.0, if sel { p.accent } else { p.ink }, mut v)
+                            v.text("atl_${i}", st, lbl_t)
+                        }
+                    }
+                }
+            }
+            v.text("at_hint", "Alt+Tab / Ctrl+Tab to cycle   •   Enter to switch   •   Esc to cancel", hint_t)
+        }
+    }
+}
+
+fn draw_palette(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.palette_open { return }
     let f = s.fonts_loaded
     let items = palette_items(s)
-    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let bg_st = v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
     let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
     let modal_st = v.style(ui.Style {
         overlay: true,
-        bg: .Some(c_win_hdr()),
+        bg: .Some(p.win_hdr),
         radius: 12.0,
         border_w: 0.8,
-        border: .Some(c_border_focus()),
+        border: .Some(p.border_focus),
         pad: ui.Insets.all(14.0),
+        shadow_blur: 24.0,
+        shadow_dy: 10.0,
+        shadow_alpha: p.shadow_alpha,
+        fade_enter: true,
+        enter_dy: 6.0,
     })
     let in_st = v.style(ui.Style {
         overlay: true,
-        bg: .Some(c_canvas()),
+        bg: .Some(p.canvas),
         radius: 8.0,
         border_w: 0.6,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.xy(12.0, 0.0),
     })
     let fld_st = v.style(ui.Style {
         overlay: true,
         bg: .Some(ui.Color.clear()),
-        color: .Some(if s.palette_query.is_empty() { c_ink_muted() } else { c_ink() }),
-        caret_ink: .Some(c_accent()),
+        color: .Some(if s.palette_query.is_empty() { p.ink_muted } else { p.ink }),
+        caret_ink: .Some(p.accent),
         font: ui_font(f, 13.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR),
         pad: ui.Insets.zero(),
     })
-    let row_on = v.style(ui.Style { overlay: true, bg: .Some(c_accent_soft()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let row_off = v.style(ui.Style { overlay: true, hover_bg: .Some(c_hover()), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let det_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
+    let row_on = v.style(ui.Style { overlay: true, bg: .Some(p.accent_soft), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let row_off = v.style(ui.Style { overlay: true, hover_bg: .Some(p.hover), radius: 7.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let det_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
 
     v.col("pal_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
         v.on_click(.ClosePalette)
@@ -1189,7 +1553,7 @@ fn draw_palette(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
+fn draw_start_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.start_menu_open { return }
     let f = s.fonts_loaded
     let left_align = s.config.taskbar_align == "left"
@@ -1201,57 +1565,26 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
     })
     let card_st = v.style(ui.Style {
         overlay: true,
-        bg: .Some(c_win_hdr()),
+        bg: .Some(p.win_hdr),
         radius: 12.0,
         border_w: 0.8,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(16.0),
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: p.shadow_alpha,
+        fade_enter: true,
+        enter_dy: 10.0,
     })
-    let in_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_canvas()),
-        radius: 8.0,
-        border_w: 0.6,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(12.0, 0.0),
-    })
-    let fld_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(ui.Color.clear()),
-        color: .Some(if s.start_query.is_empty() { c_ink_muted() } else { c_ink() }),
-        caret_ink: .Some(c_accent()),
-        font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR),
-        pad: ui.Insets.zero(),
-    })
-    let tile_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
-        radius: 8.0,
-        border_w: 0.5,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(12.0, 12.0),
-    })
-    let chip_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_bar()),
-        hover_bg: .Some(c_hover()),
-        radius: 6.0,
-        border_w: 0.5,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(10.0, 6.0),
-    })
-    let danger_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_bar()),
-        hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.25)),
-        radius: 6.0,
-        pad: ui.Insets.xy(9.0, 6.0),
-    })
-    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
-    let danger_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF87171, 1.0)), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(c_seam()) })
+    let in_st = v.style(ui.Style { overlay: true, bg: .Some(p.canvas), radius: 8.0, border_w: 0.6, border: .Some(p.border), pad: ui.Insets.xy(12.0, 0.0) })
+    let fld_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.clear()), color: .Some(if s.start_query.is_empty() { p.ink_muted } else { p.ink }), caret_ink: .Some(p.accent), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR), pad: ui.Insets.zero() })
+    let tile_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 8.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(12.0, 12.0) })
+    let chip_st = v.style(ui.Style { overlay: true, bg: .Some(p.bar), hover_bg: .Some(p.hover), radius: 6.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(10.0, 6.0) })
+    let danger_st = v.style(ui.Style { overlay: true, bg: .Some(p.bar), hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.25)), radius: 6.0, pad: ui.Insets.xy(9.0, 6.0) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
+    let danger_t = v.style(ui.Style { color: .Some(p.err), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(p.seam) })
     let q = s.start_query.trim().lower()
 
     v.col("sm_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
@@ -1261,47 +1594,54 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
         v.col("sm_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 12.0, style: card_st }) { mut v =>
             v.on_click(.Noop)
             v.key(.Escape, ui.Mods {}, .CloseStartMenu)
-            v.row("sm_in_b", ui.Box { w: .Fill, h: .Fixed(36.0), align: .Center, style: in_st }) { mut v =>
+            v.row("sm_in_b", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 8.0, align: .Center, style: in_st }) { mut v =>
+                icon_search("sm_sric", 14.0, p.ink_muted, mut v)
                 v.field("sm_in", "Type to filter apps...", s.start_query, ui.FieldSpec { w: .Fill, h: .Fixed(28.0), style: fld_st }, { move val => Msg.SetStartQuery { value: move val } })
             }
             v.text("sm_pin_hdr", "PINNED", sub_t)
             v.col("sm_grid", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                 v.row("sm_r1", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     if q.is_empty() || "terminal".contains(q) {
-                        v.row("sm_a_term", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_term", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Terminal))
+                            icon_terminal("smi_term", 20.0, p.accent, mut v)
                             v.text("sm_at_term", "Terminal", lbl_t)
                         }
                     }
                     if q.is_empty() || "files".contains(q) {
-                        v.row("sm_a_files", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_files", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Files))
+                            icon_files("smi_files", 20.0, p.accent, mut v)
                             v.text("sm_at_files", "Files", lbl_t)
                         }
                     }
                     if q.is_empty() || "editor".contains(q) {
-                        v.row("sm_a_ed", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_ed", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Editor))
+                            icon_editor("smi_ed", 20.0, p.accent, mut v)
                             v.text("sm_at_ed", "Editor", lbl_t)
                         }
                     }
                 }
                 v.row("sm_r2", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     if q.is_empty() || "monitor".contains(q) {
-                        v.row("sm_a_mon", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_mon", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Monitor))
+                            icon_monitor("smi_mon", 20.0, p.accent, mut v)
                             v.text("sm_at_mon", "Monitor", lbl_t)
                         }
                     }
                     if q.is_empty() || "store".contains(q) {
-                        v.row("sm_a_store", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_store", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Store))
+                            icon_store("smi_store", 20.0, p.accent, mut v)
                             v.text("sm_at_store", "Store", lbl_t)
                         }
                     }
                     if q.is_empty() || "settings".contains(q) {
-                        v.row("sm_a_set", ui.Box { w: .Fill, h: .Hug, justify: .Center, style: tile_st }) { mut v =>
+                        v.col("sm_a_set", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center, justify: .Center, style: tile_st }) { mut v =>
                             v.on_click(.OpenApp(.Settings))
+                            icon_settings("smi_set", 20.0, p.accent, mut v)
                             v.text("sm_at_set", "Settings", lbl_t)
                         }
                     }
@@ -1316,9 +1656,9 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
                     v.on_click(.ToggleLayout)
                     v.text("sm_q_layt", "Toggle Layout", sub_t)
                 }
-                v.row("sm_q_fs", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
-                    v.on_click(.ToggleFullscreen)
-                    v.text("sm_q_fst", "Fullscreen (F11)", sub_t)
+                v.row("sm_q_th", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
+                    v.on_click(.ToggleThemeMode)
+                    v.text("sm_q_tht", if s.config.theme_mode == "light" { "Dark Mode" } else { "Light Mode" }, sub_t)
                 }
                 v.row("sm_q_inst", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.OpenApp(.Installer))
@@ -1327,7 +1667,7 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.4.2", sub_t)
+                v.text("sm_ver", "StratumOS 0.5.0", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -1350,7 +1690,7 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
+fn draw_quick_settings(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.quick_settings_open { return }
     let f = s.fonts_loaded
     let bg_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.04)) })
@@ -1361,40 +1701,29 @@ fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
     })
     let card_st = v.style(ui.Style {
         overlay: true,
-        bg: .Some(c_win_hdr()),
+        bg: .Some(p.win_hdr),
         radius: 12.0,
         border_w: 0.8,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(14.0),
+        shadow_blur: 24.0,
+        shadow_dy: 8.0,
+        shadow_alpha: p.shadow_alpha,
+        fade_enter: true,
+        enter_dy: 10.0,
     })
-    let btn_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
-        radius: 6.0,
-        border_w: 0.5,
-        border: .Some(c_border()),
-        pad: ui.Insets.xy(10.0, 6.0),
-    })
-    let btn_on = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_accent_soft()),
-        hover_bg: .Some(c_active()),
-        radius: 6.0,
-        border_w: 0.6,
-        border: .Some(c_border_focus()),
-        pad: ui.Insets.xy(10.0, 6.0),
-    })
-    let track_st = v.style(ui.Style { overlay: true, bg: .Some(c_canvas()), radius: 4.0, clip_children: true })
-    let fill_st = v.style(ui.Style { overlay: true, bg: .Some(if s.vol_muted { c_ink_muted() } else { c_accent() }), radius: 4.0 })
-    let row_st = v.style(ui.Style { overlay: true, hover_bg: .Some(c_hover()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let row_on = v.style(ui.Style { overlay: true, bg: .Some(c_accent_soft()), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
-    let in_st = v.style(ui.Style { overlay: true, bg: .Some(c_canvas()), radius: 6.0, border_w: 0.5, border: .Some(c_border()), pad: ui.Insets.xy(8.0, 0.0) })
-    let fld_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.clear()), color: .Some(c_ink()), caret_ink: .Some(c_accent()), font: mono_font(f, 11.5, false), pad: ui.Insets.zero() })
-    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(c_seam()) })
-    let hdr_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.5, false) })
+    let btn_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 6.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(10.0, 6.0) })
+    let btn_on = v.style(ui.Style { overlay: true, bg: .Some(p.accent_soft), hover_bg: .Some(p.active), radius: 6.0, border_w: 0.6, border: .Some(p.border_focus), pad: ui.Insets.xy(10.0, 6.0) })
+    let track_st = v.style(ui.Style { overlay: true, bg: .Some(p.canvas), radius: 4.0, clip_children: true })
+    let fill_st = v.style(ui.Style { overlay: true, bg: .Some(if s.vol_muted { p.ink_muted } else { p.accent }), radius: 4.0 })
+    let row_st = v.style(ui.Style { overlay: true, hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let row_on = v.style(ui.Style { overlay: true, bg: .Some(p.accent_soft), radius: 6.0, pad: ui.Insets.xy(8.0, 5.0) })
+    let in_st = v.style(ui.Style { overlay: true, bg: .Some(p.canvas), radius: 6.0, border_w: 0.5, border: .Some(p.border), pad: ui.Insets.xy(8.0, 0.0) })
+    let fld_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.clear()), color: .Some(p.ink), caret_ink: .Some(p.accent), font: mono_font(f, 11.5, false), pad: ui.Insets.zero() })
+    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(p.seam) })
+    let hdr_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 11.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.5, false) })
     let bar_w: f32 = (s.vol_pct.to_f32() / 100.0) * 290.0
 
     v.col("qs_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
@@ -1404,8 +1733,8 @@ fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
         v.col("qs_card", ui.Box { w: .Fixed(320.0), h: .Hug, gap: 10.0, style: card_st }) { mut v =>
             v.on_click(.Noop)
             v.key(.Escape, ui.Mods {}, .CloseQuickSettings)
-            // Audio
-            v.row("qs_aud_h", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.row("qs_aud_h", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                icon_volume("qs_vic", 15.0, p.accent, s.vol_muted, s.vol_pct, mut v)
                 v.text("qs_aud_t", "Audio", hdr_t)
                 v.space()
                 v.text("qs_aud_v", if s.vol_muted { "Muted" } else { "${s.vol_pct}%" }, sub_t)
@@ -1428,9 +1757,9 @@ fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
                 }
             }
             v.rect("qs_d1", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
-            // Network / Wi-Fi
-            v.row("qs_net_h", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                v.text("qs_net_t", "Network: ${s.net_status}", hdr_t)
+            v.row("qs_net_h", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                icon_net("qs_nic", 14.0, p.accent, s.net_status != "Offline", mut v)
+                v.text("qs_net_t", s.net_status, hdr_t)
                 v.space()
                 v.row("qs_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                     v.on_click(.RefreshHw)
@@ -1467,9 +1796,9 @@ fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("qs_d2", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("qs_toggles", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                v.row("qs_t_al", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
-                    v.on_click(.ToggleTaskbarAlign)
-                    v.text("qs_t_alt", if s.config.taskbar_align == "left" { "Left" } else { "Center" }, sub_t)
+                v.row("qs_t_th", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                    v.on_click(.ToggleThemeMode)
+                    v.text("qs_t_tht", if s.config.theme_mode == "light" { "Dark" } else { "Light" }, sub_t)
                 }
                 v.row("qs_t_st", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                     v.on_click(.OpenApp(.Settings))
@@ -1481,14 +1810,14 @@ fn draw_quick_settings(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.row("qs_t_pw", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                     v.on_click(.TogglePowerMenu)
-                    v.text("qs_t_pwt", "Power", sub_t)
+                    icon_power("qs_pw_ic", 13.0, p.ink_sub, mut v)
                 }
             }
         }
     }
 }
 
-fn draw_power_menu(s: AppState, mut v: ui.View<Msg>) {
+fn draw_power_menu(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.power_menu_open { return }
     let f = s.fonts_loaded
     let bg_st = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.01)) })
@@ -1499,18 +1828,21 @@ fn draw_power_menu(s: AppState, mut v: ui.View<Msg>) {
     })
     let card_st = v.style(ui.Style {
         overlay: true,
-        bg: .Some(c_win_hdr()),
+        bg: .Some(p.win_hdr),
         radius: 10.0,
         border_w: 0.8,
-        border: .Some(c_border()),
+        border: .Some(p.border),
         pad: ui.Insets.all(8.0),
+        shadow_blur: 18.0,
+        shadow_dy: 6.0,
+        shadow_alpha: p.shadow_alpha,
     })
-    let item_st = v.style(ui.Style { overlay: true, hover_bg: .Some(c_hover()), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let item_st = v.style(ui.Style { overlay: true, hover_bg: .Some(p.hover), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
     let danger_st = v.style(ui.Style { overlay: true, hover_bg: .Some(ui.Color.from_rgb(0xEF4444, 0.20)), radius: 6.0, pad: ui.Insets.xy(10.0, 7.0) })
-    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(c_seam()) })
-    let lbl_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let danger_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF87171, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
-    let hint_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: mono_font(f, 10.0, false) })
+    let seam_st = v.style(ui.Style { overlay: true, bg: .Some(p.seam) })
+    let lbl_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let danger_t = v.style(ui.Style { color: .Some(p.err), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let hint_t = v.style(ui.Style { color: .Some(p.ink_muted), font: mono_font(f, 10.0, false) })
 
     v.col("pwr_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
         v.on_click(.ClosePowerMenu)
@@ -1545,25 +1877,19 @@ fn draw_power_menu(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_power_confirm(s: AppState, mut v: ui.View<Msg>) {
+fn draw_power_confirm(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     let .Some(act) = s.confirm_power else { return }
     let f = s.fonts_loaded
     let name = hal.power_label(act)
-    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let bg_st = v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
     let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
-    let modal_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_win_hdr()),
-        radius: 12.0,
-        border_w: 0.8,
-        border: .Some(ui.Color.from_rgb(0xEF4444, 0.50)),
-        pad: ui.Insets.all(20.0),
-    })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
-    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.85)), hover_bg: .Some(c_err()), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let modal_st = v.style(ui.Style { overlay: true, bg: .Some(p.win_hdr), radius: 12.0, border_w: 0.8, border: .Some(ui.Color.from_rgb(0xEF4444, 0.50)), pad: ui.Insets.all(20.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: p.shadow_alpha })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 7.0, border_w: 0.6, border: .Some(p.border), pad: ui.Insets.xy(14.0, 8.0) })
+    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.90)), hover_bg: .Some(p.err), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let ok_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
 
     v.col("pc_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
         v.on_click(.CancelPower)
@@ -1580,14 +1906,14 @@ fn draw_power_confirm(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.row("pc_yes", ui.Box { w: .Hug, h: .Hug, style: ok_st }) { mut v =>
                     v.on_click(.ConfirmPower)
-                    v.text("pc_yes_t", name, btn_t)
+                    v.text("pc_yes_t", name, ok_t)
                 }
             }
         }
     }
 }
 
-fn draw_install_confirm(s: AppState, mut v: ui.View<Msg>) {
+fn draw_install_confirm(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.inst_confirm_open { return }
     let f = s.fonts_loaded
     let target_desc = if s.inst_mode == "erase" {
@@ -1595,22 +1921,16 @@ fn draw_install_confirm(s: AppState, mut v: ui.View<Msg>) {
     } else {
         "FORMAT ${s.inst_root_part} (ext4), keep EFI ${s.inst_efi_part}"
     }
-    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let bg_st = v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
     let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
-    let modal_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_win_hdr()),
-        radius: 12.0,
-        border_w: 0.8,
-        border: .Some(ui.Color.from_rgb(0xEF4444, 0.55)),
-        pad: ui.Insets.all(20.0),
-    })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let target_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xF87171, 1.0)), font: mono_font(f, 12.0, true) })
-    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
-    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.85)), hover_bg: .Some(c_err()), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let modal_st = v.style(ui.Style { overlay: true, bg: .Some(p.win_hdr), radius: 12.0, border_w: 0.8, border: .Some(ui.Color.from_rgb(0xEF4444, 0.55)), pad: ui.Insets.all(20.0), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: p.shadow_alpha })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 16.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 12.5, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let target_t = v.style(ui.Style { color: .Some(p.err), font: mono_font(f, 12.0, true) })
+    let cancel_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 7.0, border_w: 0.6, border: .Some(p.border), pad: ui.Insets.xy(14.0, 8.0) })
+    let ok_st = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0xEF4444, 0.90)), hover_bg: .Some(p.err), radius: 7.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let ok_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xFFFFFF, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
 
     v.col("ic_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
         v.on_click(.CancelInstall)
@@ -1628,32 +1948,25 @@ fn draw_install_confirm(s: AppState, mut v: ui.View<Msg>) {
                 }
                 v.row("ic_yes", ui.Box { w: .Hug, h: .Hug, style: ok_st }) { mut v =>
                     v.on_click(.ConfirmInstall)
-                    v.text("ic_yes_t", "Confirm & Install", btn_t)
+                    v.text("ic_yes_t", "Confirm & Install", ok_t)
                 }
             }
         }
     }
 }
 
-fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
+fn draw_oobe_overlay(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.oobe_open { return }
     let f = s.fonts_loaded
-    let bg_st = v.style(ui.Style { bg: .Some(c_backdrop()), overlay: true, blocks_input: true })
+    let bg_st = v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true })
     let layer_st = v.style(ui.Style { overlay: true, blocks_input: false })
-    let modal_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_win_hdr()),
-        radius: 14.0,
-        border_w: 0.8,
-        border: .Some(c_border_focus()),
-        pad: ui.Insets.all(24.0),
-    })
-    let title_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 20.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let sub_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
-    let mono_t = v.style(ui.Style { color: .Some(c_accent()), font: mono_font(f, 11.0, true) })
-    let btn_st = v.style(ui.Style { overlay: true, bg: .Some(c_surface()), hover_bg: .Some(c_hover()), radius: 7.0, border_w: 0.6, border: .Some(c_border()), pad: ui.Insets.xy(14.0, 8.0) })
-    let pri_st = v.style(ui.Style { overlay: true, bg: .Some(c_accent()), hover_bg: .Some(ui.Color.from_rgb(0x7AB0FF, 1.0)), radius: 7.0, pad: ui.Insets.xy(16.0, 8.0) })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let modal_st = v.style(ui.Style { overlay: true, bg: .Some(p.win_hdr), radius: 14.0, border_w: 0.8, border: .Some(p.border_focus), pad: ui.Insets.all(24.0), shadow_blur: 24.0, shadow_dy: 10.0, shadow_alpha: p.shadow_alpha })
+    let title_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 20.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let sub_t = v.style(ui.Style { color: .Some(p.ink_sub), font: ui_font(f, 13.0, FACE_GEIST_REGULAR, ui.FACE_REGULAR) })
+    let mono_t = v.style(ui.Style { color: .Some(p.accent), font: mono_font(f, 11.0, true) })
+    let btn_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 7.0, border_w: 0.6, border: .Some(p.border), pad: ui.Insets.xy(14.0, 8.0) })
+    let pri_st = v.style(ui.Style { overlay: true, bg: .Some(p.accent), hover_bg: .Some(ui.Color.from_rgb(0x7AB0FF, 1.0)), radius: 7.0, pad: ui.Insets.xy(16.0, 8.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 12.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
     let pri_t = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0x0A0A0D, 1.0)), font: ui_font(f, 12.5, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
 
     v.col("oobe_bg", ui.Box { w: .Fill, h: .Fill, style: bg_st }) { mut v =>
@@ -1663,12 +1976,16 @@ fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
         v.col("oobe_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 16.0, style: modal_st }) { mut v =>
             v.text("oobe_step", "STEP ${s.oobe_step + 1} OF 3", mono_t)
             if s.oobe_step == 0 {
-                v.text("oobe_t0", "Welcome to StratumOS 0.4.2", title_t)
-                v.text("oobe_s0", "A fast, matte graphite native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
+                v.text("oobe_t0", "Welcome to StratumOS 0.5.0", title_t)
+                v.text("oobe_s0", "A fast native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
             } else if s.oobe_step == 1 {
                 v.text("oobe_t1", "Personalize Your Desktop", title_t)
-                v.text("oobe_s1", "Choose taskbar alignment and default window layout. You can change these anytime in Settings.", sub_t)
+                v.text("oobe_s1", "Choose theme, taskbar alignment, and window layout. Change anytime in Settings.", sub_t)
                 v.row("oobe_p_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("oobe_th", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                        v.on_click(.ToggleThemeMode)
+                        v.text("oobe_tht", "Theme: ${s.config.theme_mode}", btn_t)
+                    }
                     v.row("oobe_al", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.ToggleTaskbarAlign)
                         v.text("oobe_alt", "Taskbar: ${s.config.taskbar_align}", btn_t)
@@ -1706,23 +2023,15 @@ fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_lock_screen(s: AppState, mut v: ui.View<Msg>) {
+fn draw_lock_screen(s: AppState, p: ThemePalette, mut v: ui.View<Msg>) {
     if !s.locked { return }
     let f = s.fonts_loaded
-    let bg_st = v.style(ui.Style { bg: .Some(c_canvas()), overlay: true, blocks_input: true })
-    let brand_t = v.style(ui.Style { color: .Some(c_ink_muted()), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
-    let clk_t = v.style(ui.Style { color: .Some(c_ink()), font: mono_font(f, 56.0, true) })
-    let up_t = v.style(ui.Style { color: .Some(c_ink_sub()), font: mono_font(f, 12.5, false) })
-    let btn_st = v.style(ui.Style {
-        overlay: true,
-        bg: .Some(c_surface()),
-        hover_bg: .Some(c_hover()),
-        radius: 8.0,
-        border_w: 0.8,
-        border: .Some(c_border_focus()),
-        pad: ui.Insets.xy(22.0, 10.0),
-    })
-    let btn_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(f, 13.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+    let bg_st = v.style(ui.Style { bg: .Some(p.canvas), overlay: true, blocks_input: true })
+    let brand_t = v.style(ui.Style { color: .Some(p.ink_muted), font: ui_font(f, 13.0, FACE_GEIST_SEMIBOLD, ui.FACE_SEMIBOLD) })
+    let clk_t = v.style(ui.Style { color: .Some(p.ink), font: mono_font(f, 56.0, true) })
+    let up_t = v.style(ui.Style { color: .Some(p.ink_sub), font: mono_font(f, 12.5, false) })
+    let btn_st = v.style(ui.Style { overlay: true, bg: .Some(p.surface), hover_bg: .Some(p.hover), radius: 8.0, border_w: 0.8, border: .Some(p.border_focus), pad: ui.Insets.xy(22.0, 10.0) })
+    let btn_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(f, 13.5, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
 
     v.col("lock_screen", ui.Box { w: .Fill, h: .Fill, gap: 14.0, align: .Center, justify: .Center, style: bg_st }) { mut v =>
         v.key(.Enter, ui.Mods {}, .UnlockScreen)
@@ -1739,6 +2048,7 @@ fn draw_lock_screen(s: AppState, mut v: ui.View<Msg>) {
 }
 
 pub fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let p = theme_palette(s.config.theme_mode, s.config.accent_color)
     let k_ch: u32 = 'k'
     let s_ch: u32 = 's'
     let t_ch: u32 = 't'
@@ -1748,6 +2058,9 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
     v.key(.Char { ch: s_ch }, ui.Mods { ctrl: true }, .EditorSave)
     v.key(.Char { ch: s_ch }, ui.Mods { cmd: true }, .EditorSave)
     v.key(.Char { ch: t_ch }, ui.Mods { opt: true }, .ToggleLayout)
+    v.key(.Tab, ui.Mods { opt: true }, .AltTabCycle)
+    v.key(.Tab, ui.Mods { ctrl: true }, .AltTabCycle)
+    v.key(.Tab, ui.Mods { cmd: true }, .AltTabCycle)
     v.key(.Left, ui.Mods { opt: true }, .SnapFocused(.Left))
     v.key(.Right, ui.Mods { opt: true }, .SnapFocused(.Right))
     v.key(.Escape, ui.Mods {}, .EscapeKey)
@@ -1759,28 +2072,35 @@ pub fn draw(s: AppState, mut v: ui.View<Msg>) {
 
     v.stack("stratum_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("shell_col", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            draw_stage(s, mut v)
-            draw_taskbar(s, mut v)
+            draw_stage(s, p, mut v)
+            draw_taskbar(s, p, mut v)
         }
-        draw_start_menu(s, mut v)
-        draw_quick_settings(s, mut v)
-        draw_palette(s, mut v)
-        draw_power_menu(s, mut v)
-        draw_power_confirm(s, mut v)
-        draw_install_confirm(s, mut v)
-        draw_oobe_overlay(s, mut v)
-        draw_lock_screen(s, mut v)
+        draw_desktop_context_menu(s, p, mut v)
+        draw_alt_tab_switcher(s, p, mut v)
+        draw_start_menu(s, p, mut v)
+        draw_quick_settings(s, p, mut v)
+        draw_palette(s, p, mut v)
+        draw_power_menu(s, p, mut v)
+        draw_power_confirm(s, p, mut v)
+        draw_install_confirm(s, p, mut v)
+        draw_oobe_overlay(s, p, mut v)
+        draw_lock_screen(s, p, mut v)
         if !s.toast.is_empty() {
             let toast_st = v.style(ui.Style {
                 overlay: true,
-                bg: .Some(c_win_hdr_focus()),
-                hover_bg: .Some(c_hover()),
+                bg: .Some(p.win_hdr_focus),
+                hover_bg: .Some(p.hover),
                 radius: 8.0,
                 border_w: 0.6,
-                border: .Some(c_border_focus()),
+                border: .Some(p.border_focus),
                 pad: ui.Insets.xy(12.0, 8.0),
+                shadow_blur: 14.0,
+                shadow_dy: 4.0,
+                shadow_alpha: p.shadow_alpha,
+                fade_enter: true,
+                enter_dy: 6.0,
             })
-            let toast_t = v.style(ui.Style { color: .Some(c_ink()), font: ui_font(s.fonts_loaded, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
+            let toast_t = v.style(ui.Style { color: .Some(p.ink), font: ui_font(s.fonts_loaded, 12.0, FACE_GEIST_MEDIUM, ui.FACE_MEDIUM) })
             v.col("toast_layer", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets { left: 16.0, top: 16.0, right: 16.0, bottom: 60.0, specified: true }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
                 v.row("toast_box", ui.Box { w: .Hug, h: .Hug, style: toast_st }) { mut v =>
                     v.on_click(.DismissToast)

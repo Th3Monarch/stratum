@@ -8,5 +8,6 @@ Package {
         Dep { name: "hal", allow_ffi: true }
         Dep { name: "wm" }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "image", source: .Blood }
     ]
 }

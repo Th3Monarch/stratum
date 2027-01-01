@@ -6,14 +6,17 @@
     <keepBorder>yes</keepBorder>
   </theme>
 
+  <!-- Reserve Stratum's 48px bottom taskbar so maximized external apps never cover it. -->
+  <margin top="0" bottom="48" left="0" right="0" />
+
   <windowRules>
     <windowRule identifier="*" title="Stratum">
-      <action name="Maximize" />
       <serverDecoration>no</serverDecoration>
+      <skipTaskbar>yes</skipTaskbar>
     </windowRule>
     <windowRule identifier="stratum">
-      <action name="Maximize" />
       <serverDecoration>no</serverDecoration>
+      <skipTaskbar>yes</skipTaskbar>
     </windowRule>
   </windowRules>
 

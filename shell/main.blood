@@ -1,24 +1,39 @@
 /// Stratum entrypoint: opens the GPU window, loads Geist + JetBrains Mono fonts,
-/// spawns the background worker fiber, and runs the OS shell loop.
+/// loads wallpapers, spawns the background worker fiber, and runs the OS shell loop.
 namespace shell
 
 fn path_exists(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { _ => false }
 }
 
-fn resolve_fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
-    if path_exists("fonts/geist-regular.ttf") { return "fonts" }
+fn resolve_asset_dir(folder: str, sentinel: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    if path_exists(std.path.join(folder, sentinel)) { return folder.clone() }
     let exe = try { std.sys.Process.self_path()? } catch { _ => "" }
     if !exe.is_empty() {
         let dir = try { std.path.parent(exe)? } catch { _ => "" }
         if !dir.is_empty() {
-            let cand = std.path.join(dir, "fonts")
-            if path_exists(std.path.join(cand, "geist-regular.ttf")) { return cand }
+            let cand = std.path.join(dir, folder)
+            if path_exists(std.path.join(cand, sentinel)) { return cand }
         }
     }
-    if path_exists("/opt/stratum/fonts/geist-regular.ttf") { return "/opt/stratum/fonts" }
-    if path_exists("/usr/share/stratum/fonts/geist-regular.ttf") { return "/usr/share/stratum/fonts" }
-    "fonts"
+    let opt = std.path.join("/opt/stratum", folder)
+    if path_exists(std.path.join(opt, sentinel)) { return opt }
+    let usr = std.path.join("/usr/share/stratum", folder)
+    if path_exists(std.path.join(usr, sentinel)) { return usr }
+    folder.clone()
+}
+
+fn resolve_wallpaper_path(s: AppState) -> str needs { std.sys.Fs } {
+    if s.config.wallpaper == "solid" { return "" }
+    if s.config.wallpaper == "custom" {
+        let p = s.config.custom_wallpaper_path.trim().clone()
+        if !p.is_empty() && path_exists(p) { return p }
+        return ""
+    }
+    let fname = wallpaper_file_for_key(s.config.wallpaper)
+    if fname.is_empty() { return "" }
+    let cand = std.path.join(s.wallpapers_dir, fname)
+    if path_exists(cand) { cand } else { "" }
 }
 
 pub fn main() -> u8 {
@@ -35,6 +50,9 @@ pub fn main() -> u8 {
         let a2 = std.sys.Env.arg(2) ?? ""
         let want_kiosk = a1 == "--kiosk" || a1 == "--fullscreen" || a2 == "--kiosk" || a2 == "--fullscreen" || (std.sys.Env.var("STRATUM_KIOSK") ?? "") == "1"
         state.kiosk_mode = want_kiosk
+        state.wallpapers_dir = resolve_asset_dir("wallpapers", "stratum_bloom_dark.jpg")
+        state.has_toplevel_helper = !is_win && path_exists("/usr/local/bin/stratum-toplevel")
+        state.wp_dirty = true
 
         let exit_code: u8 = 0u8
         scope {
@@ -43,14 +61,31 @@ pub fn main() -> u8 {
             }
 
             provide { ui.WindowHost } {
-                let win = ui.Window.open(1360.0, 840.0, "Stratum", .Dark, .Standard)
+                let win = if state.config.theme_mode == "light" {
+                    ui.Window.open(1360.0, 840.0, "Stratum", .Light, .Standard)
+                } else {
+                    ui.Window.open(1360.0, 840.0, "Stratum", .Dark, .Standard)
+                }
                 if !win.is_open() {
                     exit_code = 2u8
                 } else {
-                    state.fonts_loaded = load_stratum_fonts(mut win, resolve_fonts_dir())
-                    let scene = ui.Scene.open<Msg>(4096, 1360.0, 840.0)
+                    state.fonts_loaded = load_stratum_fonts(mut win, resolve_asset_dir("fonts", "geist-regular.ttf"))
+                    let host_id = win.host_handle()
+
+                    let init_wp = resolve_wallpaper_path(state)
+                    if !init_wp.is_empty() {
+                        if decode_wallpaper_rgba(init_wp) is .Some(img) {
+                            state.wp_tex = win.upload_image(img.pixels.view_of(), img.w, img.h)
+                        }
+                    }
+                    state.wp_dirty = false
+
+                    let scene = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
                     scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .PollWorker })
                     scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .RefreshHw })
+                    if state.has_toplevel_helper {
+                        let _ = cmd_tx.try_send(WorkerCmd.RefreshExtWindows)
+                    }
                     if want_kiosk {
                         scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .ToggleFullscreen })
                     }
@@ -63,6 +98,41 @@ pub fn main() -> u8 {
                         |mut s, move msg, move cmds| {
                             let is_poll = msg is .PollWorker
                             handle_msg(mut s, move msg, cmd_tx, ev_ch)
+                            if is_poll && host_id != 0u64 {
+                                let empty_buf: buf<u8> = std.buf.new<u8>()
+                                let empty: [u8] = std.buf.slice_u8_mut(mut empty_buf, 0u64, 0u64)
+                                let px = ui.PixelSize.unpack(ui.WindowHost.read_pixels(host_id, mut empty))
+                                let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+                                let dpr = if ui.WindowHost.window_display(host_id, mut slot) == 1u64 && slot[0u64].scale > 0.5 && slot[0u64].scale <= 4.0 {
+                                    slot[0u64].scale
+                                } else {
+                                    1.0
+                                }
+                                if px.w > 300u32 && px.h > 200u32 {
+                                    let lw = px.w.to_f32() / dpr
+                                    let lh = (px.h.to_f32() / dpr) - 48.5
+                                    if lw > 300.0 && lh > 200.0 {
+                                        s.stage_w = lw
+                                        s.stage_h = lh
+                                    }
+                                }
+                            }
+                            if s.wp_dirty {
+                                s.wp_dirty = false
+                                if !s.wp_tex.is_none() {
+                                    let _ = ui.WindowHost.release_image(host_id, s.wp_tex.raw.to_u64())
+                                    s.wp_tex = ui.ImageId.none()
+                                }
+                                let wp_path = resolve_wallpaper_path(s)
+                                if !wp_path.is_empty() {
+                                    if decode_wallpaper_rgba(wp_path) is .Some(img) {
+                                        let raw = ui.WindowHost.image(host_id, 0u64, img.pixels.view_of(), img.w, img.h).to_u32()
+                                        if raw != 0u32 {
+                                            s.wp_tex = ui.ImageId { raw }
+                                        }
+                                    }
+                                }
+                            }
                             if s.fullscreen_toggle_requested {
                                 s.fullscreen_toggle_requested = false
                                 s.fullscreen = !s.fullscreen
@@ -78,6 +148,9 @@ pub fn main() -> u8 {
                             cmds
                         },
                     )
+                    if !state.wp_tex.is_none() {
+                        win.release_image(state.wp_tex)
+                    }
                     win.close()
                 }
             }
