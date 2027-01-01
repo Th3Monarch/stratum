@@ -28,7 +28,7 @@ Bootable hybrid **UEFI + Legacy BIOS** live image delivering a **Windows 11-ergo
 - **Windows:** use [Rufus](https://rufus.ie/) in **DD Image mode** (or [BalenaEtcher](https://etcher.balena.io/) / [Ventoy](https://www.ventoy.net/)).
 - **Linux / macOS:**
   ```bash
-  sudo dd if=StratumOS-0.4.1-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+  sudo dd if=StratumOS-0.4.2-x86_64.iso of=/dev/sdX bs=4M status=progress conv=fsync
   ```
 
 ## Testing in QEMU
@@ -37,8 +37,8 @@ Bootable hybrid **UEFI + Legacy BIOS** live image delivering a **Windows 11-ergo
 qemu-system-x86_64 \
   -m 2048 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-  -cdrom dist/StratumOS-0.4.1-x86_64.iso \
+  -cdrom dist/StratumOS-0.4.2-x86_64.iso \
   -vga std -serial stdio
 ```
 
-> **VirtualBox note:** `StratumOS 0.4.1` bundles `libwgpu_native.so` (`wgpu-native v29.0.1.1`), auto-manages Ethernet/NAT via `NetworkManager`, and automatically falls back to `pixman` + Mesa `lavapipe` software rendering if 3D acceleration is disabled in your VM. Allocate at least **8–16 GB** for the virtual disk before running **Install OS**.
+> **VirtualBox note:** `StratumOS 0.4.2` bundles `libwgpu_native.so` (`wgpu-native v29.0.1.1`), auto-manages Ethernet/NAT via `NetworkManager`, and automatically falls back to `pixman` + Mesa `lavapipe` software rendering if 3D acceleration is disabled in your VM. Use **BIOS** (`--firmware bios --longmode on --pae on`) and allocate at least **8–16 GB** for the virtual disk before running **Install OS**.

@@ -33,6 +33,7 @@ pub struct StoreApp {
     pub category: str = "",
     pub summary: str = "",
     pub apt_pkg: str = "",
+    pub launch_bin: str = "",
 }
 
 pub struct DiskInfo {
@@ -111,6 +112,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "Internet",
             summary: "Fast native WebKit browser",
             apt_pkg: "epiphany-browser",
+            launch_bin: "epiphany",
         },
         StoreApp {
             id: "vlc",
@@ -118,6 +120,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "Media",
             summary: "Universal video & audio player",
             apt_pkg: "vlc",
+            launch_bin: "vlc",
         },
         StoreApp {
             id: "gimp",
@@ -125,6 +128,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "Graphics",
             summary: "Image editor & retouching",
             apt_pkg: "gimp",
+            launch_bin: "gimp",
         },
         StoreApp {
             id: "libreoffice",
@@ -132,6 +136,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "Office",
             summary: "Documents & DOCX compatible",
             apt_pkg: "libreoffice-writer",
+            launch_bin: "libreoffice",
         },
         StoreApp {
             id: "devtools",
@@ -139,6 +144,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "Developer",
             summary: "git, gcc, cmake, python3, ripgrep",
             apt_pkg: "git build-essential cmake python3 ripgrep",
+            launch_bin: "",
         },
         StoreApp {
             id: "htop",
@@ -146,6 +152,7 @@ pub fn store_catalog() -> Vec<StoreApp> {
             category: "System",
             summary: "htop, tmux, unzip",
             apt_pkg: "htop tmux unzip",
+            launch_bin: "",
         },
     ]
 }
@@ -176,7 +183,7 @@ pub enum WorkerCmd {
 pub enum WorkerEvent {
     CommandDone { cmd: str, output: str, ok: bool, new_cwd: str },
     SysUpdated { snap: hal.SysSnapshot },
-    HwUpdated { vol_pct: i32, muted: bool, net_status: str, wifi_list: Vec<WifiNet>, wine_ready: bool },
+    HwUpdated { vol_pct: i32, muted: bool, net_status: str, wifi_list: Vec<WifiNet>, wine_ready: bool, installed_store: Vec<str> },
     WifiResult { ok: bool, message: str },
     StoreInstallDone { id: str, name: str, ok: bool, summary: str },
     ExeLaunched { name: str, ok: bool, detail: str },
@@ -218,8 +225,10 @@ pub enum Msg {
     MoveFocusedToWs(u64),
     ToggleLayout,
     NudgeFloat { id: u64, dx: f32, dy: f32 },
+    DragFloatStart(u64),
     DragFloat { id: u64, dx: f32, dy: f32 },
     ResizeFloat { id: u64, dw: f32, dh: f32 },
+    DragFloatEnd,
     // Start Menu & Quick Settings
     ToggleStartMenu,
     CloseStartMenu,
@@ -235,6 +244,7 @@ pub enum Msg {
     ConnectWifi,
     // Store & Wine
     InstallStoreApp(str),
+    LaunchStoreApp(str),
     OpenWineConfig,
     OpenWineFolder,
     // Disk Installer
@@ -374,6 +384,9 @@ pub struct AppState {
     pub oobe_open: bool = false,
     pub oobe_step: u64 = 0,
     pub oobe_sentinel_path: str = "",
+    // Drag/Resize origin snapshot (prevents quadratic cumulative dx/dy runaway)
+    pub drag_origin_id: u64 = 0,
+    pub drag_origin_rect: wm.WinRect = wm.WinRect {},
 }
 
 pub fn home_dir() -> str needs { std.sys.Env } {
@@ -477,7 +490,7 @@ pub fn init_state() -> AppState needs { std.sys.Env, std.sys.Fs, hal.HalFfi } {
 
     let snap = hal.read_snapshot()
     let lines: Vec<TermLine> = [
-        TermLine { kind: .Info, text: "Stratum 0.4.1 — native GPU desktop OS shell (Blood 0.0.29)" },
+        TermLine { kind: .Info, text: "Stratum 0.4.2 — native GPU desktop OS shell (Blood 0.0.29)" },
         TermLine { kind: .Info, text: "Real commands run via system shell. Type 'help' or 'clear'." },
     ]
     let oobe_sentinel = std.path.join(std.path.join(std.path.join(home_dir(), ".config"), "stratum"), "first-boot")
@@ -713,12 +726,17 @@ pub fn handle_msg(
                     .SysUpdated { snap } => {
                         s.sys = move snap
                     }
-                    .HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready } => {
+                    .HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready, installed_store } => {
                         s.vol_pct = vol_pct
                         s.vol_muted = muted
                         s.net_status = net_status
                         s.wifi_list = move wifi_list
                         s.wine_ready = wine_ready
+                        for id in installed_store {
+                            if !s.store_installed.any({ x => x == id }) {
+                                s.store_installed.push(id.clone())
+                            }
+                        }
                     }
                     .WifiResult { ok, message } => {
                         s.toast = message
@@ -877,6 +895,18 @@ pub fn handle_msg(
                 }
             }
         }
+        .LaunchStoreApp(app_id) => {
+            for item in store_catalog() {
+                if item.id == app_id && !item.launch_bin.is_empty() {
+                    if hal.launch_program(item.launch_bin.clone()) {
+                        s.toast = "Launched ${item.name}"
+                    } else {
+                        s.toast = "Failed to launch ${item.name}"
+                    }
+                    return
+                }
+            }
+        }
         .OpenWineConfig => {
             let _ = cmd_tx.try_send(WorkerCmd.LaunchWindowsExe { path: "winecfg" })
             s.toast = "Opening Wine configuration..."
@@ -989,13 +1019,33 @@ pub fn handle_msg(
         .NudgeFloat { id, dx, dy } => {
             s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
         }
-        .DragFloat { id, dx, dy } => {
+        .DragFloatStart(id) => {
             s.wm.focus_window(id)
-            s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
+            if s.wm.window_by_id(id) is .Some(w) {
+                s.drag_origin_id = id
+                s.drag_origin_rect = w.float_rect
+            }
+        }
+        .DragFloat { id, dx, dy } => {
+            if s.drag_origin_id == id {
+                let o = s.drag_origin_rect
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x + dx, y: o.y + dy, w: o.w, h: o.h }, 1264.0, 736.0)
+            } else {
+                s.wm.focus_window(id)
+                s.wm.nudge_float(id, dx, dy, 1264.0, 736.0)
+            }
         }
         .ResizeFloat { id, dw, dh } => {
-            s.wm.focus_window(id)
-            s.wm.resize_float(id, dw, dh, 1264.0, 736.0)
+            if s.drag_origin_id == id {
+                let o = s.drag_origin_rect
+                s.wm.set_float_rect(id, wm.WinRect { x: o.x, y: o.y, w: o.w + dw, h: o.h + dh }, 1264.0, 736.0)
+            } else {
+                s.wm.focus_window(id)
+                s.wm.resize_float(id, dw, dh, 1264.0, 736.0)
+            }
+        }
+        .DragFloatEnd => {
+            s.drag_origin_id = 0
         }
         .ToggleFullscreen => {
             s.power_menu_open = false
@@ -1330,6 +1380,7 @@ fn query_hw(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
             net_status: "Windows Host",
             wifi_list: [],
             wine_ready: true,
+            installed_store: [],
         }
     }
     let (v_raw, v_ok) = run_quick("wpctl", ["get-volume", "@DEFAULT_AUDIO_SINK@"], 3_000_000_000u64)
@@ -1362,7 +1413,23 @@ fn query_hw(is_win: bool) -> WorkerEvent needs { std.sys.Process } {
     }
 
     let (_, wine_ok) = run_quick("/bin/sh", ["-c", "command -v wine64 >/dev/null 2>&1 || command -v wine >/dev/null 2>&1"], 2_000_000_000u64)
-    WorkerEvent.HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready: wine_ok }
+    let installed_store: Vec<str> = []
+    for item in store_catalog() {
+        let probe = if !item.launch_bin.is_empty() {
+            item.launch_bin.clone()
+        } else if item.id == "devtools" {
+            "git"
+        } else if item.id == "htop" {
+            "htop"
+        } else {
+            ""
+        }
+        if !probe.is_empty() {
+            let (_, found) = run_quick("/bin/sh", ["-c", "command -v ${probe} >/dev/null 2>&1"], 1_000_000_000u64)
+            if found { installed_store.push(item.id.clone()) }
+        }
+    }
+    WorkerEvent.HwUpdated { vol_pct, muted, net_status, wifi_list, wine_ready: wine_ok, installed_store }
 }
 
 fn file_basename(path: str) -> str {

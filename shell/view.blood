@@ -618,12 +618,20 @@ fn draw_store_body(s: AppState, mut v: ui.View<Msg>) {
                             }
                             v.text("sad_${i}", app.summary, sub_t)
                         }
-                        v.row("sab_${i}", ui.Box { w: .Hug, h: .Hug, style: if installed { btn_done_st } else { btn_st } }) { mut v =>
-                            if !installed && !busy {
-                                v.on_click(.InstallStoreApp(app.id.clone()))
+                        v.row("sab_g_${i}", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            if installed && !app.launch_bin.is_empty() {
+                                v.row("sao_${i}", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
+                                    v.on_click(.LaunchStoreApp(app.id.clone()))
+                                    v.text("saot_${i}", "Open", btn_t)
+                                }
                             }
-                            let lbl = if installed { "Installed" } else if busy { "Installing..." } else { "Install" }
-                            v.text("sabt_${i}", lbl, if installed { done_t } else { btn_t })
+                            v.row("sab_${i}", ui.Box { w: .Hug, h: .Hug, style: if installed { btn_done_st } else { btn_st } }) { mut v =>
+                                if !installed && !busy {
+                                    v.on_click(.InstallStoreApp(app.id.clone()))
+                                }
+                                let lbl = if installed { "Installed" } else if busy { "Installing..." } else { "Install" }
+                                v.text("sabt_${i}", lbl, if installed { done_t } else { btn_t })
+                            }
                         }
                     }
                 }
@@ -659,7 +667,7 @@ fn draw_settings_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("set_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("set_sys", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.text("set_sys_t", "System", title_t)
-                v.text("set_sys_ver", "StratumOS 0.4.1 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
+                v.text("set_sys_ver", "StratumOS 0.4.2 — Blood v0.0.29 (labwc + XWayland + PipeWire + Wine/DXVK)", sub_t)
                 v.text("set_sys_cfg", "Config: ${s.config_path}", mono_t)
                 v.row("set_sys_btns", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     v.row("set_inst_btn", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
@@ -784,7 +792,7 @@ fn draw_installer_body(s: AppState, mut v: ui.View<Msg>) {
         v.col("inst_col", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
             v.col("inst_hdr_c", ui.Box { w: .Fill, gap: 6.0, style: card_st }) { mut v =>
                 v.row("inst_hdr_r", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.text("inst_title", "Install StratumOS 0.4.1 to Disk", title_t)
+                    v.text("inst_title", "Install StratumOS 0.4.2 to Disk", title_t)
                     v.space()
                     v.row("inst_scan", ui.Box { w: .Hug, h: .Hug, style: btn_st }) { mut v =>
                         v.on_click(.RefreshDisks)
@@ -966,10 +974,12 @@ fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, mut v: ui.View<M
             v.on_click(.FocusWindow(win_id))
             if floating {
                 v.on_drag({ ev =>
-                    if ev.kind is .Move {
+                    if ev.kind is .Start {
+                        .Some(Msg.DragFloatStart(win_id))
+                    } else if ev.kind is .Move {
                         .Some(Msg.DragFloat { id: win_id, dx: ev.dx, dy: ev.dy })
-                    } else if ev.kind is .Start {
-                        .Some(Msg.FocusWindow(win_id))
+                    } else if ev.kind is .End || ev.kind is .Cancel {
+                        .Some(Msg.DragFloatEnd)
                     } else {
                         .None
                     }
@@ -1016,10 +1026,12 @@ fn draw_window_frame(s: AppState, w: wm.Window, floating: bool, mut v: ui.View<M
         v.col("wrs_l_${win_id}", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(2.0), style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
             v.row("wrs_${win_id}", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: resize_grip_st }) { mut v =>
                 v.on_drag({ ev =>
-                    if ev.kind is .Move {
+                    if ev.kind is .Start {
+                        .Some(Msg.DragFloatStart(win_id))
+                    } else if ev.kind is .Move {
                         .Some(Msg.ResizeFloat { id: win_id, dw: ev.dx, dh: ev.dy })
-                    } else if ev.kind is .Start {
-                        .Some(Msg.FocusWindow(win_id))
+                    } else if ev.kind is .End || ev.kind is .Cancel {
+                        .Some(Msg.DragFloatEnd)
                     } else {
                         .None
                     }
@@ -1315,7 +1327,7 @@ fn draw_start_menu(s: AppState, mut v: ui.View<Msg>) {
             }
             v.rect("sm_div", ui.Box { w: .Fill, h: .Fixed(0.5), style: seam_st })
             v.row("sm_foot", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                v.text("sm_ver", "StratumOS 0.4.1", sub_t)
+                v.text("sm_ver", "StratumOS 0.4.2", sub_t)
                 v.space()
                 v.row("sm_lk", ui.Box { w: .Hug, h: .Hug, style: chip_st }) { mut v =>
                     v.on_click(.LockScreen)
@@ -1651,7 +1663,7 @@ fn draw_oobe_overlay(s: AppState, mut v: ui.View<Msg>) {
         v.col("oobe_card", ui.Box { w: .Fixed(520.0), h: .Hug, gap: 16.0, style: modal_st }) { mut v =>
             v.text("oobe_step", "STEP ${s.oobe_step + 1} OF 3", mono_t)
             if s.oobe_step == 0 {
-                v.text("oobe_t0", "Welcome to StratumOS 0.4.1", title_t)
+                v.text("oobe_t0", "Welcome to StratumOS 0.4.2", title_t)
                 v.text("oobe_s0", "A fast, matte graphite native GPU desktop built on Blood v0.0.29, Linux kernel, labwc + XWayland, PipeWire audio, and Wine Windows app support.", sub_t)
             } else if s.oobe_step == 1 {
                 v.text("oobe_t1", "Personalize Your Desktop", title_t)

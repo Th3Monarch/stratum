@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.4.1'
+        default: '0.4.2'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -312,12 +312,16 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
-          ## What's Fixed in \`v0.4.1-os\` (Live VirtualBox QA Fixes)
-          - **Auto-managed Ethernet/NAT:** added \`NetworkManager\` \`unmanaged-devices=none\` + \`netplan\` renderer so wired/VM internet connects automatically on boot and **Stratum Store** installs \`.deb\` apps cleanly.
-          - **Single-line toast & error logs:** truncated toast/error summaries to one clean line (\`<= 84\` chars), positioned toast above the \`48px\` taskbar (\`bottom: 60px\`), and saved full APT logs to \`/tmp/stratum-store.log\`.
-          - **Disk size pre-flight check:** \`stratum-install\` checks \`>= 8 GiB\` before partitioning/extracting.
-          - **Physical \`Ctrl\` shortcuts on Wayland:** bound both \`ctrl: true\` and \`cmd: true\` for \`Ctrl+K\`, \`Ctrl+S\`, and \`Ctrl+1..5\`.
-          - **\`wine64\` symlink & UI polish:** added \`/usr/local/bin/wine64 -> /usr/bin/wine\`, fixed \`PID\` column width (\`46px\`) in Monitor, clamped Floating bounds for \`1280×800\`, and added \`Install\` taskbar pill when Installer is open.
+          ## Public Beta (\`v0.4.2-os\`)
+          - **1:1 Floating drag & resize fix:** anchored \`ui.DragEvent.dx/dy\` to the drag origin rect so moving/resizing windows tracks the pointer 1:1 (no runaway acceleration).
+          - **Stratum Store \`Open\` + auto-detect:** detects already-installed catalog apps on boot/refresh and adds a 1-click **Open** button (detached launcher, zero 15s Terminal timeout).
+          - **Live-verified in Oracle VirtualBox:** auto-connected \`Wired\` Ethernet (\`ping 1.1.1.1\` 0% loss), \`Ctrl+K\` physical shortcut, Wine floating window on \`labwc\` + \`XWayland\`, Store installing \`GNOME Web\` + \`System Utilities\`, real disk install + **First-Boot OOBE** booting with NO ISO.
+
+          ## Known Beta Limits
+          - Disable **Secure Boot** in BIOS/UEFI when booting on bare metal.
+          - In **VirtualBox**, use **BIOS** (\`--firmware bios --longmode on --pae on\`) and an **>= 8–16 GB** virtual disk (VirtualBox's EDK2 UEFI rejects hybrid GPT/APM CD-ROM headers from \`grub-mkrescue\`).
+          - Wine is currently 64-bit (\`wine64\`); 32-bit \`i386\` multiarch and bundled DXVK tarball are planned for the next release.
+          - \`dualboot\` mode alongside a real Windows NTFS partition has not yet been tested on bare metal.
 
           ## Verification
           - Built automatically in GitHub Actions (\`ubuntu-24.04\`), size verified \`< 1.9 GiB\`.

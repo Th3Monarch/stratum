@@ -202,6 +202,37 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
         assert short_error_line("line1\nE: Unable to locate package htop\n\n", 84) == "E: Unable to locate package htop"
         assert short_error_line("abcdefghijklmnopqrstuvwxyz", 10) == "abcdefg..."
 
+        // Cumulative DragEvent dx/dy must track 1:1 from drag origin (no runaway acceleration)
+        handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
+        if s.wm.window_by_id(1) is .Some(w0) {
+            let sx = w0.float_rect.x
+            let sy = w0.float_rect.y
+            let sw = w0.float_rect.w
+            let sh = w0.float_rect.h
+            handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloat { id: 1, dx: 10.0, dy: 5.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloat { id: 1, dx: 25.0, dy: 15.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloat { id: 1, dx: 40.0, dy: 25.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
+            if s.wm.window_by_id(1) is .Some(w1) {
+                assert w1.float_rect.x == sx + 40.0 && w1.float_rect.y == sy + 25.0
+            } else {
+                assert false
+            }
+            handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
+            handle_msg(mut s, .ResizeFloat { id: 1, dw: 20.0, dh: 10.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .ResizeFloat { id: 1, dw: 50.0, dh: 30.0 }, cmd_tx, ev_ch)
+            handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
+            if s.wm.window_by_id(1) is .Some(w2) {
+                assert w2.float_rect.w == sw + 50.0 && w2.float_rect.h == sh + 30.0
+            } else {
+                assert false
+            }
+        } else {
+            assert false
+        }
+        assert store_catalog()[0].launch_bin == "epiphany"
+
         cmd_tx.release()
         cmd_ch.close_drain { move _ => () }
         ev_ch.close_drain { move _ => () }

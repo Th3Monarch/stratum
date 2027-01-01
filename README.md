@@ -2,9 +2,9 @@
 
 A native GPU Desktop OS Shell built in **Blood `v0.0.29`** — zero Electron, zero WebView, zero JavaScript runtime. Designed with a solid matte graphite aesthetic (`Geist` + `JetBrains Mono`), a hybrid **Tiling + Floating** window manager, real OS telemetry, and five built-in desktop apps running in a single **~2.18 MB** native binary.
 
-| Hybrid Tiling Workspace (D3D12) | Floating + Power Menu | Command Palette (`Ctrl+K`) |
+| Master-Stack Tiling + Taskbar (VirtualBox) | Wine Floating on `labwc` + `XWayland` | Command Palette (`Ctrl+K`) |
 | --- | --- | --- |
-| ![Stratum tiling workspace](./docs/preview-tiling.png) | ![Stratum floating windows and power menu](./docs/preview-floating.png) | ![Stratum command palette](./docs/preview-palette.png) |
+| ![StratumOS desktop in VirtualBox](./docs/preview-tiling.png) | ![Wine running over Stratum Settings](./docs/preview-wine.png) | ![StratumOS command palette](./docs/preview-palette.png) |
 
 ## Architecture
 
@@ -70,16 +70,23 @@ On Windows, apply `/SUBSYSTEM:WINDOWS` with `editbin.exe` if you want no console
 - `blood test --engine native` -> `9/9 passed` (live Windows `HalFfi` telemetry, `wm` Master-Stack geometry + clamping + JSON round-trip, `ui.Scene` rendering for Tiling/Floating/Palette, `std.Log.Sim` event capture, and real temp-file Editor open/edit/save).
 - `dist\stratum.exe` -> `2,287,104` bytes (~2.18 MB), live verified executing real `cmd.exe` commands, listing `C:\Users\Monarca`, monitoring live processes, saving `config.json`, and opening the `Ctrl+K` palette.
 
-## Bootable Live ISO & Disk Installer (StratumOS 0.4.1)
+## Bootable Live ISO & Disk Installer (StratumOS 0.4.2 — Public Beta)
 
 StratumOS ships a hybrid **UEFI + Legacy BIOS** live ISO builder ([`iso/build-iso.sh`](./iso/build-iso.sh)), a real disk installer ([`iso/rootfs-overlay/usr/local/bin/stratum-install`](./iso/rootfs-overlay/usr/local/bin/stratum-install)), and GitHub Actions CI ([`.github/workflows/build-iso.yml`](./.github/workflows/build-iso.yml)) delivering Windows 11 ergonomics on top of the Linux kernel:
 
 - **Real Linux GPU renderer:** compiled with **`wgpu-native v29.0.1.1`** (`-DUI_LINUX_HAS_WGPU=1` via `BLOOD_CC` wrapper) + bundled `libwgpu_native.so` + automatic `pixman` / Mesa `lavapipe` fallback for VirtualBox/VMs without 3D acceleration.
 - **`labwc` + `XWayland` + PipeWire + Wine/DXVK** preinstalled (`< 1.9 GiB` zstd-19 squashfs).
-- Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps), **Stratum Settings**, **Install OS** (Erase Disk + Dual-Boot with Windows via `os-prober`), **First-Boot OOBE**, and click-to-run `.exe`/`.msi` inside **Files**.
-- Verified end-to-end in **QEMU + OVMF (UEFI)**: Live ISO (`STRATUMOS_READY ... wgpu=ok`) **and** installed onto an 8 GiB virtual disk then booted with **no ISO attached** (`STRATUMOS_INSTALLED_READY ... wgpu=ok`).
+- Bottom `48px` taskbar (centered or left-aligned), **Start Menu**, **Quick Settings** (`nmcli` Wi-Fi + `wpctl` audio), **Stratum Store** (1-click non-snap `.deb` apps with auto-detect & **Open** button), **Stratum Settings**, **Install OS** (Erase Disk + Dual-Boot with Windows via `os-prober`), **First-Boot OOBE**, and click-to-run `.exe`/`.msi` inside **Files**.
+- **Verified live in Oracle VirtualBox & QEMU UEFI:** auto-connected `Wired` Ethernet, `Ctrl+K`, Wine on `labwc`, Store installing `GNOME Web`, Live ISO (`STRATUMOS_READY ... wgpu=ok`), and installed onto an 8–16 GiB virtual disk booted with **no ISO attached** (`STRATUMOS_INSTALLED_READY ... wgpu=ok`).
 
-See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), Secure Boot notes, default credentials (`stratum` / `stratum`), and QEMU commands.
+### Beta Status & Known Limits
+
+- Disable **Secure Boot** in BIOS/UEFI when booting on bare metal (image is unsigned).
+- In **Oracle VirtualBox**, use **BIOS** (`--firmware bios --longmode on --pae on`) and an **>= 8–16 GB** virtual disk (VirtualBox's EDK2 UEFI rejects hybrid GPT/APM CD-ROM headers from `grub-mkrescue`).
+- Wine is currently **64-bit** (`wine64`); 32-bit `i386` multiarch and a bundled DXVK tarball are planned next.
+- Dual-boot alongside a real Windows NTFS partition has not yet been tested on bare metal.
+
+See [`iso/README.md`](./iso/README.md) for USB flashing (Rufus DD / BalenaEtcher / Ventoy / `dd`), default credentials (`stratum` / `stratum`), and QEMU commands.
 
 ## Milestone C Roadmap (Next)
 
