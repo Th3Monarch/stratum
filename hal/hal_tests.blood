@@ -22,6 +22,7 @@ test "read_snapshot returns live OS telemetry" {
         assert snap.mem_used_mb > 0
         assert snap.uptime_secs > 0
         assert snap.clock.len() == 8
+        assert snap.date_ymd.len() == 10
         assert snap.procs.len() > 0
     }
 }

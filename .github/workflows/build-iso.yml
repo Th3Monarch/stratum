@@ -9,7 +9,7 @@ on:
       version:
         description: 'StratumOS version (without leading v)'
         required: true
-        default: '0.5.0'
+        default: '0.6.0'
       include_firmware:
         description: 'Bundle linux-firmware for real PC GPUs & Wi-Fi'
         required: false
@@ -312,13 +312,11 @@ jobs:
           - \`StratumOS-${VER}-x86_64.iso\` — flash to USB (Rufus DD mode / BalenaEtcher / Ventoy / \`dd\`) or boot in QEMU/VirtualBox.
           - \`SHA256SUMS.txt\` — SHA-256 checksum.
 
-          ## Hito 1 (\`v0.5.0-os\`) — Windows 11-Ergonomics Desktop & Wayland Taskbar Bridge
-          - **Clean Floating desktop by default:** boots straight onto your wallpaper with clickable desktop icons (double-click to open, right-click context menu for New Folder, Terminal here, Theme, Layout, Personalize).
-          - **4 Minimalist 1080p Wallpapers + Custom Path:** Bloom Dark, Bloom Light, Alpine Night, Graphite Wave, Solid, plus custom PNG/JPG wallpaper loading via Blood \`image\`.
-          - **Dark & Light Modes + 6 Accent Presets:** live theme switching across every window, taskbar, Start Menu, Quick Settings, and overlay.
-          - **Crisp GPU Vector Icons:** taskbar apps, Start emblem, Search, Network, Volume speaker cone, Layout toggle, and window controls drawn on GPU canvas.
-          - **Snap Layouts & Aero Edge Snap:** 7-slot Snap Layouts popover (\`Left\`, \`Right\`, \`Full\`, 4 quadrants), drag-to-edge preview + release-to-snap, titlebar double-click maximize, 3-edge floating resize grips, soft drop shadows, smooth \`fade_enter\` transitions, and \`Alt+Tab\` / \`Ctrl+Tab\` switcher.
-          - **Wayland External Window Bridge (\`stratum-toplevel\`):** native \`wlr-foreign-toplevel-management-unstable-v1\` helper + \`labwc\` \`48px\` bottom margin so browsers and Wine \`.exe\` windows appear in Stratum's taskbar and never cover it when maximized.
+          ## Hito 2 (\`v0.6.0-os\`) — Tabbed Explorer, Start Menu \`.desktop\`, Calendar/Notifications & Real Quick Settings
+          - **Windows 11 Tabbed Explorer (\`Files\`):** multi-tab bar, Quick Access sidebar (\`Home\`, \`Desktop\`, \`Downloads\`, \`Documents\`, \`Pictures\`, \`Wine C:\`, \`Trash\`, \`Config\`, root), clickable breadcrumbs, Back/Forward/Up, live search filter, List/Grid toggle, Copy/Cut/Paste, inline Rename, Trash/Restore/Empty, new folder/file, and right-click context menu.
+          - **Start Menu All Apps & Recommended:** discovers installed Linux \`.desktop\` applications (\`/usr/share/applications\` + \`~/.local/share/applications\`), unified live search across native + Linux apps, and persistent **Recommended / Recent** items.
+          - **Notification Center, Calendar & Show Desktop:** clickable taskbar clock + date + bell with unread badge, persistent notifications panel with Clear/Dismiss, real monthly Calendar with navigation, and far-right Show Desktop strip.
+          - **Real Quick Settings:** draggable Volume & Brightness sliders, PipeWire audio output sink switcher (\`wpctl status\`), and Bluetooth adapter/device toggle (\`bluez\` / \`bluetoothctl\`).
 
           ## Known Beta Limits
           - Disable **Secure Boot** in BIOS/UEFI when booting on bare metal.

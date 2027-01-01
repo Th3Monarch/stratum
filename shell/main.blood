@@ -80,9 +80,10 @@ pub fn main() -> u8 {
                     }
                     state.wp_dirty = false
 
-                    let scene = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+                    let scene = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
                     scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .PollWorker })
                     scene.later.push(ui.engine.Later<Msg> { due_ns: 0u64, msg: .RefreshHw })
+                    let _ = cmd_tx.try_send(WorkerCmd.ScanDesktopApps)
                     if state.has_toplevel_helper {
                         let _ = cmd_tx.try_send(WorkerCmd.RefreshExtWindows)
                     }

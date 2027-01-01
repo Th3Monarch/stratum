@@ -83,6 +83,7 @@ pub struct StratumConfig {
     pub custom_wallpaper_path: str = "",
     pub pinned_programs: Vec<str> = ["notepad", "calc", "explorer"],
     pub term_history: Vec<str> = [],
+    pub recent_items: Vec<str> = [],
 }
 
 pub struct WmState {

@@ -75,6 +75,14 @@ int32_t stratum_hal_time_hhmm(uint8_t *buf, int32_t cap) {
     return n > 0 ? (int32_t)n : 0;
 }
 
+int32_t stratum_hal_date_ymd(uint8_t *buf, int32_t cap) {
+    if (!buf || cap < 11) return 0;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    int n = snprintf((char *)buf, (size_t)cap, "%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay);
+    return n > 0 ? (int32_t)n : 0;
+}
+
 typedef struct {
     int64_t pid;
     int64_t mem_mb;

@@ -240,6 +240,89 @@ pub fn icon_power(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
     }
 }
 
+pub fn icon_bell(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.10)
+        c.arc(pt(sz * 0.50, sz * 0.44), sz * 0.24, 3.14159, 6.28318, st)
+        c.line(pt(sz * 0.26, sz * 0.44), pt(sz * 0.18, sz * 0.72), st)
+        c.line(pt(sz * 0.74, sz * 0.44), pt(sz * 0.82, sz * 0.72), st)
+        c.line(pt(sz * 0.16, sz * 0.72), pt(sz * 0.84, sz * 0.72), st)
+        c.arc(pt(sz * 0.50, sz * 0.82), sz * 0.08, 0.0, 3.14159, st)
+    }
+}
+
+pub fn icon_bluetooth(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.10)
+        c.line(pt(sz * 0.48, sz * 0.14), pt(sz * 0.48, sz * 0.86), st)
+        c.line(pt(sz * 0.48, sz * 0.14), pt(sz * 0.74, sz * 0.34), st)
+        c.line(pt(sz * 0.74, sz * 0.34), pt(sz * 0.26, sz * 0.66), st)
+        c.line(pt(sz * 0.48, sz * 0.86), pt(sz * 0.74, sz * 0.66), st)
+        c.line(pt(sz * 0.74, sz * 0.66), pt(sz * 0.26, sz * 0.34), st)
+    }
+}
+
+pub fn icon_sun(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.10)
+        c.arc(pt(sz * 0.50, sz * 0.50), sz * 0.20, 0.0, 6.28318, st)
+        c.line(pt(sz * 0.50, sz * 0.12), pt(sz * 0.50, sz * 0.22), st)
+        c.line(pt(sz * 0.50, sz * 0.78), pt(sz * 0.50, sz * 0.88), st)
+        c.line(pt(sz * 0.12, sz * 0.50), pt(sz * 0.22, sz * 0.50), st)
+        c.line(pt(sz * 0.78, sz * 0.50), pt(sz * 0.88, sz * 0.50), st)
+        c.line(pt(sz * 0.22, sz * 0.22), pt(sz * 0.29, sz * 0.29), st)
+        c.line(pt(sz * 0.71, sz * 0.71), pt(sz * 0.78, sz * 0.78), st)
+        c.line(pt(sz * 0.78, sz * 0.22), pt(sz * 0.71, sz * 0.29), st)
+        c.line(pt(sz * 0.29, sz * 0.71), pt(sz * 0.22, sz * 0.78), st)
+    }
+}
+
+pub fn icon_trash(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.095)
+        c.line(pt(sz * 0.18, sz * 0.28), pt(sz * 0.82, sz * 0.28), st)
+        c.line(pt(sz * 0.38, sz * 0.18), pt(sz * 0.62, sz * 0.18), st)
+        draw_rect_outline(mut c, sz * 0.26, sz * 0.28, sz * 0.74, sz * 0.84, st)
+        c.line(pt(sz * 0.42, sz * 0.42), pt(sz * 0.42, sz * 0.72), st)
+        c.line(pt(sz * 0.58, sz * 0.42), pt(sz * 0.58, sz * 0.72), st)
+    }
+}
+
+pub fn icon_grid_view(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.10)
+        draw_rect_outline(mut c, sz * 0.16, sz * 0.16, sz * 0.44, sz * 0.44, st)
+        draw_rect_outline(mut c, sz * 0.56, sz * 0.16, sz * 0.84, sz * 0.44, st)
+        draw_rect_outline(mut c, sz * 0.16, sz * 0.56, sz * 0.44, sz * 0.84, st)
+        draw_rect_outline(mut c, sz * 0.56, sz * 0.56, sz * 0.84, sz * 0.84, st)
+    }
+}
+
+pub fn icon_list_view(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.11)
+        c.line(pt(sz * 0.18, sz * 0.28), pt(sz * 0.82, sz * 0.28), st)
+        c.line(pt(sz * 0.18, sz * 0.50), pt(sz * 0.82, sz * 0.50), st)
+        c.line(pt(sz * 0.18, sz * 0.72), pt(sz * 0.82, sz * 0.72), st)
+    }
+}
+
+pub fn icon_chevron_left(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.12)
+        c.line(pt(sz * 0.62, sz * 0.20), pt(sz * 0.32, sz * 0.50), st)
+        c.line(pt(sz * 0.32, sz * 0.50), pt(sz * 0.62, sz * 0.80), st)
+    }
+}
+
+pub fn icon_chevron_right(key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
+    v.canvas_static(key, ui.Size { w: sz, h: sz }) { mut c =>
+        let st = stroke_w(ink, sz * 0.12)
+        c.line(pt(sz * 0.38, sz * 0.20), pt(sz * 0.68, sz * 0.50), st)
+        c.line(pt(sz * 0.68, sz * 0.50), pt(sz * 0.38, sz * 0.80), st)
+    }
+}
+
 pub fn icon_app(kind: wm.AppKind, key: str, sz: f32, ink: ui.Color, mut v: ui.View<Msg>) {
     match kind {
         .Terminal => icon_terminal(key, sz, ink, mut v),

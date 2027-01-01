@@ -8,7 +8,7 @@ BINARY="${REPO_ROOT}/dist/stratum"
 WGPU_LIB=""
 FONTS_DIR="${REPO_ROOT}/fonts"
 WALLPAPERS_DIR="${REPO_ROOT}/wallpapers"
-VERSION="0.5.0"
+VERSION="0.6.0"
 OUT_DIR="${REPO_ROOT}/dist"
 INCLUDE_FIRMWARE=1
 
@@ -108,6 +108,9 @@ PKGS=(
   wlr-randr
   xdg-desktop-portal
   xdg-desktop-portal-wlr
+  xdg-utils
+  bluez
+  brightnessctl
   seatd
   pipewire
   pipewire-pulse
@@ -205,6 +208,7 @@ chroot "$ROOTFS" /bin/bash -euo pipefail -c '
   echo "stratum:stratum" | chpasswd
   systemctl enable NetworkManager.service
   systemctl enable seatd.service
+  systemctl enable bluetooth.service 2>/dev/null || true
   systemctl disable systemd-networkd-wait-online.service 2>/dev/null || true
 '
 
@@ -212,7 +216,7 @@ cp -r --no-preserve=ownership "$OVERLAY"/. "$ROOTFS/"
 chown -R root:root "$ROOTFS/etc" "$ROOTFS/usr/local/bin"
 chmod 0755 "$ROOTFS/etc/sudoers.d"
 chmod 0600 "$ROOTFS/etc/netplan/01-network-manager-all.yaml"
-sed -i "s/0\.5\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
+sed -i "s/0\.6\.0/${VERSION}/g" "$ROOTFS/etc/os-release" "$ROOTFS/etc/issue"
 chmod 0440 "$ROOTFS/etc/sudoers.d/stratum"
 chmod 0755 "$ROOTFS/usr/local/bin/stratum-session" "$ROOTFS/usr/local/bin/stratum-wine-run" "$ROOTFS/usr/local/bin/stratum-install"
 chmod 0755 "$ROOTFS/home/stratum/.config/labwc/autostart"

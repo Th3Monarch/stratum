@@ -13,6 +13,7 @@ pub struct SysSnapshot {
     pub mem_total_mb: i64 = 0,
     pub uptime_secs: i64 = 0,
     pub clock: str = "00:00:00",
+    pub date_ymd: str = "2027-01-01",
     pub procs: Vec<ProcEntry> = [],
 }
 
@@ -22,6 +23,7 @@ pub shareable extern service HalFfi {
     fn mem_total_mb() -> i64 = "stratum_hal_mem_total_mb"
     fn uptime_secs() -> i64 = "stratum_hal_uptime_secs"
     fn time_hhmm(mut buf: [u8]) -> i32 = "stratum_hal_time_hhmm"
+    fn date_ymd(mut buf: [u8]) -> i32 = "stratum_hal_date_ymd"
     fn list_procs(mut buf: [u8]) -> i32 = "stratum_hal_list_procs"
     fn launch(cmd: [u8]) -> i32 = "stratum_hal_launch"
     fn power(action: i32) -> i32 = "stratum_hal_power"
@@ -72,6 +74,15 @@ pub fn read_snapshot() -> SysSnapshot needs { HalFfi } {
         "00:00:00"
     }
 
+    let dbuf: Vec<u8> = Vec.with_capacity(16)
+    for _ in 0..16 { dbuf.push(0u8) }
+    let dlen = HalFfi.date_ymd(mut dbuf.slice_mut(0, 16))
+    let date_ymd = if dlen > 0 {
+        std.text.from_utf8_lossy(dbuf.view_of()[0..dlen.to_u64()])
+    } else {
+        "2027-01-01"
+    }
+
     let pbuf: Vec<u8> = Vec.with_capacity(4096)
     for _ in 0..4096 { pbuf.push(0u8) }
     let plen = HalFfi.list_procs(mut pbuf.slice_mut(0, 4096))
@@ -87,6 +98,7 @@ pub fn read_snapshot() -> SysSnapshot needs { HalFfi } {
         mem_total_mb: HalFfi.mem_total_mb(),
         uptime_secs: HalFfi.uptime_secs(),
         clock,
+        date_ymd,
         procs: parse_procs(raw_procs),
     }
 }

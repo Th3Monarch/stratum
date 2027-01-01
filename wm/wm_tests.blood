@@ -74,6 +74,7 @@ test "config JSON round-trip preserves theme, accent, wallpaper, layout, pins, a
         custom_wallpaper_path: "C:\\pics\\bg.png",
         pinned_programs: ["notepad", "calc"],
         term_history: ["dir", "blood --version"],
+        recent_items: ["Files", "C:\\notes.txt"],
     }
     let encoded = std.json.encode<StratumConfig>(cfg)
     let decoded = try { std.json.decode<StratumConfig>(encoded)? } catch { _ => StratumConfig {} }
@@ -86,6 +87,7 @@ test "config JSON round-trip preserves theme, accent, wallpaper, layout, pins, a
     assert decoded.custom_wallpaper_path == "C:\\pics\\bg.png"
     assert decoded.pinned_programs.len() == 2
     assert decoded.term_history.len() == 2
+    assert decoded.recent_items.len() == 2
 }
 
 test "floating resize clamps min and max bounds and focus updates z-order" {

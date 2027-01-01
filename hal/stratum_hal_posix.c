@@ -210,6 +210,16 @@ int32_t stratum_hal_time_hhmm(uint8_t *buf, int32_t cap) {
     return n > 0 ? (int32_t)n : 0;
 }
 
+int32_t stratum_hal_date_ymd(uint8_t *buf, int32_t cap) {
+    if (!buf || cap < 11) return 0;
+    time_t now = time(NULL);
+    struct tm tm_buf;
+    localtime_r(&now, &tm_buf);
+    int n = snprintf((char *)buf, (size_t)cap, "%04d-%02d-%02d",
+                     tm_buf.tm_year + 1900, tm_buf.tm_mon + 1, tm_buf.tm_mday);
+    return n > 0 ? (int32_t)n : 0;
+}
+
 int32_t stratum_hal_launch(const uint8_t *cmd, int32_t len) {
     if (!cmd || len <= 0) return 0;
     char buf[512];

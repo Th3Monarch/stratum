@@ -10,6 +10,7 @@ Package {
             "stratum_hal_mem_total_mb",
             "stratum_hal_uptime_secs",
             "stratum_hal_time_hhmm",
+            "stratum_hal_date_ymd",
             "stratum_hal_list_procs",
             "stratum_hal_launch",
             "stratum_hal_power",

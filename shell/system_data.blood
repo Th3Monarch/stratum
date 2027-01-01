@@ -1,0 +1,288 @@
+/// Pure system data parsers (.desktop discovery, PipeWire sinks, Bluetooth devices),
+/// calendar math, Explorer path breadcrumbs, file classification, and recursive copy.
+namespace shell
+
+pub struct DesktopApp {
+    pub name: str = "",
+    pub exec_cmd: str = "",
+    pub category: str = "",
+    pub desktop_file: str = "",
+}
+
+pub struct AudioDevice {
+    pub id: str = "",
+    pub name: str = "",
+    pub is_default: bool = false,
+}
+
+pub struct BtDevice {
+    pub mac: str = "",
+    pub name: str = "",
+    pub connected: bool = false,
+}
+
+pub fn strip_exec_field_codes(raw: str) -> str {
+    let out: Vec<str> = []
+    for tok in raw.trim().split(" ") {
+        let t = tok.trim()
+        if t.is_empty() { continue }
+        if t == "%u" || t == "%U" || t == "%f" || t == "%F" || t == "%i" || t == "%c" || t == "%k" || t == "%d" || t == "%D" || t == "%n" || t == "%N" || t == "%v" || t == "%m" {
+            continue
+        }
+        out.push(t.clone())
+    }
+    let joined = ""
+    for i in 0..out.len() {
+        if i > 0 { joined.push(" ") }
+        joined.push(out[i])
+    }
+    joined
+}
+
+pub fn parse_desktop_file(raw: str, filename: str) -> Option<DesktopApp> {
+    let in_entry = false
+    let app_type = ""
+    let name = ""
+    let exec_raw = ""
+    let category = ""
+    let no_display = false
+    let hidden = false
+
+    let norm = raw.replace("\r\n", "\n")
+    for line in norm.split("\n") {
+        let t = line.trim()
+        if t.is_empty() || t.starts_with("#") { continue }
+        if t.starts_with("[") && t.ends_with("]") {
+            if t == "[Desktop Entry]" {
+                in_entry = true
+            } else if in_entry {
+                break
+            }
+            continue
+        }
+        if !in_entry { continue }
+        if t.starts_with("Type=") {
+            app_type = t[5..t.len()].trim().clone()
+        } else if t.starts_with("Name=") && name.is_empty() {
+            name = t[5..t.len()].trim().clone()
+        } else if t.starts_with("Exec=") && exec_raw.is_empty() {
+            exec_raw = t[5..t.len()].trim().clone()
+        } else if t.starts_with("NoDisplay=") {
+            no_display = t[10..t.len()].trim().lower() == "true"
+        } else if t.starts_with("Hidden=") {
+            hidden = t[7..t.len()].trim().lower() == "true"
+        } else if t.starts_with("Categories=") && category.is_empty() {
+            let cats = t[11..t.len()].trim()
+            let parts = cats.split(";")
+            if parts.len() > 0 && !parts[0].trim().is_empty() {
+                category = parts[0].trim().clone()
+            }
+        }
+    }
+
+    if app_type != "Application" || no_display || hidden || name.is_empty() || exec_raw.is_empty() {
+        return .None
+    }
+    if name.lower() == "stratum" { return .None }
+    let exec_cmd = strip_exec_field_codes(exec_raw)
+    if exec_cmd.is_empty() { return .None }
+    .Some(DesktopApp {
+        name,
+        exec_cmd,
+        category: if category.is_empty() { "App" } else { category },
+        desktop_file: filename.clone(),
+    })
+}
+
+pub fn parse_wpctl_sinks(raw: str) -> Vec<AudioDevice> {
+    let out: Vec<AudioDevice> = []
+    let in_audio = false
+    let in_sinks = false
+    let norm = raw.replace("\r\n", "\n")
+    for line in norm.split("\n") {
+        let t = line.trim()
+        if t == "Audio" {
+            in_audio = true
+            in_sinks = false
+            continue
+        }
+        if !in_audio { continue }
+        if t == "Video" || t == "Settings" {
+            break
+        }
+        if t.contains("Sinks:") {
+            in_sinks = true
+            continue
+        }
+        if in_sinks && (t.contains("Sources:") || t.contains("Filters:") || t.contains("Streams:") || t.contains("Sink endpoints:")) {
+            in_sinks = false
+            continue
+        }
+        if !in_sinks { continue }
+        // Strip tree-drawing prefix characters (│, ├─, └─, etc.)
+        let clean = t.replace("│", " ").replace("├", " ").replace("└", " ").replace("─", " ").trim()
+        if clean.is_empty() { continue }
+        let is_default = false
+        let rest = clean.clone()
+        if rest.starts_with("*") {
+            is_default = true
+            rest = rest[1..rest.len()].trim().clone()
+        }
+        let dot_parts = rest.split(".")
+        if dot_parts.len() < 2 { continue }
+        let id = dot_parts[0].trim().clone()
+        if id.is_empty() { continue }
+        // Ensure id is digits only
+        let all_digits = true
+        for i in 0u64..id.len() {
+            let b = id.byte(i)
+            if b < 48u8 || b > 57u8 { all_digits = false }
+        }
+        if !all_digits { continue }
+        let after_dot = rest[dot_parts[0].len() + 1..rest.len()].trim()
+        let vol_parts = after_dot.split("[vol:")
+        let dev_name = if vol_parts.len() > 0 { vol_parts[0].trim().clone() } else { after_dot.clone() }
+        if dev_name.is_empty() { continue }
+        out.push(AudioDevice { id, name: dev_name, is_default })
+    }
+    out
+}
+
+pub fn parse_bt_devices(devices_raw: str, connected_raw: str) -> Vec<BtDevice> {
+    let out: Vec<BtDevice> = []
+    let norm = devices_raw.replace("\r\n", "\n")
+    for line in norm.split("\n") {
+        let t = line.trim()
+        if !t.starts_with("Device ") { continue }
+        let rest = t[7..t.len()].trim()
+        let sp = rest.find(" ") catch { NotFound => rest.len() }
+        if sp == 0 || sp >= rest.len() { continue }
+        let mac = rest[0..sp].trim().clone()
+        let name = rest[sp + 1..rest.len()].trim().clone()
+        if mac.is_empty() || name.is_empty() { continue }
+        let connected = connected_raw.contains(mac)
+        out.push(BtDevice { mac, name, connected })
+    }
+    out
+}
+
+pub fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+pub fn days_in_month(year: i32, month: i32) -> i32 {
+    if month == 2 {
+        if is_leap_year(year) { 29 } else { 28 }
+    } else if month == 4 || month == 6 || month == 9 || month == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+/// Sakamoto day-of-week for the 1st of `(year, month)` converted to Monday=0..Sunday=6.
+pub fn first_weekday_mon0(year: i32, month: i32) -> i32 {
+    let offsets: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4]
+    let y = if month < 3 { year - 1 } else { year }
+    let m_idx = if month < 1 { 0 } else if month > 12 { 11 } else { month - 1 }
+    let sun0 = (y + y / 4 - y / 100 + y / 400 + offsets[m_idx.to_u64()] + 1) % 7
+    let sun0_pos = if sun0 < 0 { sun0 + 7 } else { sun0 }
+    (sun0_pos + 6) % 7
+}
+
+pub fn month_name(month: i32) -> str {
+    if month == 1 { "January" }
+    else if month == 2 { "February" }
+    else if month == 3 { "March" }
+    else if month == 4 { "April" }
+    else if month == 5 { "May" }
+    else if month == 6 { "June" }
+    else if month == 7 { "July" }
+    else if month == 8 { "August" }
+    else if month == 9 { "September" }
+    else if month == 10 { "October" }
+    else if month == 11 { "November" }
+    else { "December" }
+}
+
+pub fn parse_ymd(ymd: str) -> (i32, i32, i32) {
+    let parts = ymd.trim().split("-")
+    if parts.len() != 3 { return (2027, 1, 1) }
+    let y = try { std.num.parse_i64(parts[0])?.to_i32() } catch { _ => 2027 }
+    let m = try { std.num.parse_i64(parts[1])?.to_i32() } catch { _ => 1 }
+    let d = try { std.num.parse_i64(parts[2])?.to_i32() } catch { _ => 1 }
+    let mc = if m < 1 { 1 } else if m > 12 { 12 } else { m }
+    let dm = days_in_month(y, mc)
+    let dc = if d < 1 { 1 } else if d > dm { dm } else { d }
+    (y, mc, dc)
+}
+
+pub fn is_text_editable_file(name: str) -> bool {
+    let low = name.lower()
+    low.ends_with(".txt") || low.ends_with(".md") || low.ends_with(".json")
+        || low.ends_with(".blood") || low.ends_with(".c") || low.ends_with(".h")
+        || low.ends_with(".sh") || low.ends_with(".xml") || low.ends_with(".yml")
+        || low.ends_with(".yaml") || low.ends_with(".toml") || low.ends_with(".log")
+        || low.ends_with(".cfg") || low.ends_with(".ini") || low.ends_with(".py")
+        || low.ends_with(".js") || low.ends_with(".ts") || low.ends_with(".html")
+        || low.ends_with(".css") || low.ends_with(".rs") || low.ends_with(".go")
+        || low.ends_with(".conf")
+}
+
+pub fn path_breadcrumbs(dir: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let trimmed = dir.trim()
+    if trimmed.is_empty() { return out }
+    let is_win_abs = trimmed.len() >= 2 && trimmed[1..2] == ":"
+    let norm = trimmed.replace("\\", "/")
+    if is_win_abs {
+        let drive = "${norm[0..2]}"
+        let acc = "${drive}\\"
+        out.push((drive.clone(), acc.clone()))
+        let tail = if norm.len() > 2 { norm[2..norm.len()].clone() } else { "" }
+        for seg in tail.split("/") {
+            let s = seg.trim()
+            if s.is_empty() { continue }
+            acc = if acc.ends_with("\\") { "${acc}${s}" } else { "${acc}\\${s}" }
+            out.push((s.clone(), acc.clone()))
+        }
+    } else if norm.starts_with("/") {
+        let acc = "/"
+        out.push(("/", "/"))
+        for seg in norm.split("/") {
+            let s = seg.trim()
+            if s.is_empty() { continue }
+            acc = if acc == "/" { "/${s}" } else { "${acc}/${s}" }
+            out.push((s.clone(), acc.clone()))
+        }
+    } else {
+        let acc = ""
+        for seg in norm.split("/") {
+            let s = seg.trim()
+            if s.is_empty() { continue }
+            acc = if acc.is_empty() { s.clone() } else { "${acc}/${s}" }
+            out.push((s.clone(), acc.clone()))
+        }
+    }
+    out
+}
+
+pub fn copy_path_recursive(from: str, to: str, depth: u64) -> bool needs { std.sys.Fs } {
+    if depth > 16 { return false }
+    let is_dir = try { std.sys.Fs.stat(from)?.kind is .Dir } catch { _ => return false }
+    if !is_dir {
+        let _ = try { std.sys.Fs.copy_file(from, to)? } catch { _ => return false }
+        return true
+    }
+    let _ = try { std.sys.Fs.make_dir_all(to)? } catch { _ => return false }
+    let entries = try { std.sys.Fs.list(from)? } catch { _ => return false }
+    let all_ok = true
+    for e in entries {
+        let src = std.path.join(from, e.name)
+        let dst = std.path.join(to, e.name)
+        if !copy_path_recursive(src, dst, depth + 1) {
+            all_ok = false
+        }
+    }
+    all_ok
+}

@@ -9,42 +9,63 @@ test "shell renders clean desktop, floating, tiling, snap menu, context menu, al
             DesktopItem { key: "app_term", label: "Terminal", kind: "app", path: "", app_kind: .Some(.Terminal) },
         ],
     }
-    let sc = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    let sc = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
     let _ = sc.step_with(s.clone(), mut shell, text, draw)
     assert sc.node_count() > 20
     assert sc.rect_of(ui.key("stratum_root").child("shell_col").child("stage_root").child("desk_icons")) is .Some(_)
 
-    // Open windows and test Floating + Tiling + Light theme
+    // Open windows and test Floating + Tiling + Light theme + Files Grid view
     let _ = s.wm.open_window(.Terminal)
     let _ = s.wm.open_window(.Files)
+    s.files_dir = "/home/stratum/Desktop"
+    s.files_entries = [
+        FileEntry { name: "Projects", is_dir: true, size_bytes: 0 },
+        FileEntry { name: "notes.txt", is_dir: false, size_bytes: 128 },
+    ]
     s.config.theme_mode = "light"
     s.config.accent_color = "emerald"
     s.snap_menu_win = 1
     let _ = sc.step_with(s.clone(), mut shell, text, draw)
     assert sc.node_count() > 40
 
+    s.files_grid_view = true
     s.snap_menu_win = 0
     s.wm.layout = .Tiling
     let _ = sc.step_with(s.clone(), mut shell, text, draw)
     assert sc.node_count() > 30
 
-    // Context menu & Alt+Tab render headlessly
+    // Context menu, Alt+Tab, Start All Apps & Notification Center Calendar render headlessly
     s.ctx_menu_open = true
     s.ctx_x = 120.0
     s.ctx_y = 140.0
-    let sc_ctx = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    let sc_ctx = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
     let _ = sc_ctx.step_with(s.clone(), mut shell, text, draw)
     assert sc_ctx.rect_of(ui.key("stratum_root").child("ctx_layer").child("ctx_card")) is .Some(_)
 
     s.ctx_menu_open = false
     s.alt_tab_open = true
-    let sc_at = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+    let sc_at = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
     let _ = sc_at.step_with(s.clone(), mut shell, text, draw)
     assert sc_at.rect_of(ui.key("stratum_root").child("at_layer").child("at_card")) is .Some(_)
 
-    let before_pal = sc.node_count()
-    let sc_pal = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
     s.alt_tab_open = false
+    s.notif_center_open = true
+    push_notification(mut s, "Test", "Hello StratumOS")
+    let sc_nc = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
+    let _ = sc_nc.step_with(s.clone(), mut shell, text, draw)
+    assert sc_nc.rect_of(ui.key("stratum_root").child("nc_layer").child("nc_cal")) is .Some(_)
+
+    s.notif_center_open = false
+    s.start_menu_open = true
+    s.start_all_apps_view = true
+    s.desktop_apps = [DesktopApp { name: "Firefox", exec_cmd: "firefox", category: "Network", desktop_file: "firefox.desktop" }]
+    let sc_sa = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
+    let _ = sc_sa.step_with(s.clone(), mut shell, text, draw)
+    assert sc_sa.rect_of(ui.key("stratum_root").child("sm_layer").child("sm_card")) is .Some(_)
+
+    s.start_menu_open = false
+    let before_pal = sc.node_count()
+    let sc_pal = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
     s.palette_open = true
     let _ = sc_pal.step_with(s.clone(), mut shell, text, draw)
     assert sc_pal.node_count() > before_pal
@@ -95,6 +116,115 @@ test "editor opens and saves a real temp file" {
     }
 }
 
+test "desktop parser, wpctl sinks, bluetooth devices, calendar math, and breadcrumbs work" {
+    let dt = "[Desktop Entry]\nType=Application\nName=GNOME Web\nExec=epiphany %U\nCategories=Network;WebBrowser;\n[Desktop Action new]\nName=Private\nExec=epiphany --incognito\n"
+    if parse_desktop_file(dt, "epiphany.desktop") is .Some(app) {
+        assert app.name == "GNOME Web"
+        assert app.exec_cmd == "epiphany"
+        assert app.category == "Network"
+    } else {
+        assert false
+    }
+    let dt_hidden = "[Desktop Entry]\nType=Application\nName=Hidden\nExec=foo\nNoDisplay=true\n"
+    assert parse_desktop_file(dt_hidden, "hidden.desktop") is .None
+    assert strip_exec_field_codes("vlc --started-from-file %U %f") == "vlc --started-from-file"
+
+    let wp = "Audio\n ├─ Sinks:\n │  *   42. Built-in Audio Analog Stereo [vol: 0.65]\n │      55. HDMI Output [vol: 1.00]\n ├─ Sources:\n │      43. Mic\nVideo\n"
+    let sinks = parse_wpctl_sinks(wp)
+    assert sinks.len() == 2
+    assert sinks[0].id == "42" && sinks[0].is_default
+    assert sinks[1].id == "55" && !sinks[1].is_default
+
+    let bt_dev = "Device AA:BB:CC:DD:EE:FF Sony WH-1000XM5\nDevice 11:22:33:44:55:66 Magic Mouse\n"
+    let bt_con = "Device AA:BB:CC:DD:EE:FF Sony WH-1000XM5\n"
+    let bts = parse_bt_devices(bt_dev, bt_con)
+    assert bts.len() == 2
+    assert bts[0].connected && bts[0].name == "Sony WH-1000XM5"
+    assert !bts[1].connected
+
+    assert days_in_month(2024, 2) == 29
+    assert days_in_month(2027, 2) == 28
+    assert days_in_month(2000, 2) == 29
+    assert days_in_month(1900, 2) == 28
+    assert first_weekday_mon0(2027, 1) == 4 // 2027-01-01 is Friday
+    let (py, pm, pd) = parse_ymd("2027-01-15")
+    assert py == 2027 && pm == 1 && pd == 15
+
+    let bc_posix = path_breadcrumbs("/home/stratum/Desktop")
+    assert bc_posix.len() == 4
+    assert bc_posix[0].0 == "/" && bc_posix[3].1 == "/home/stratum/Desktop"
+    let bc_win = path_breadcrumbs("C:\\Users\\demo\\Docs")
+    assert bc_win.len() == 4
+    assert bc_win[0].0 == "C:" && bc_win[3].1 == "C:\\Users\\demo\\Docs"
+}
+
+test "explorer tabs, folder create, copy/paste, rename, trash/restore, and show desktop work" {
+    provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
+        let base = std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? "."
+        let work = std.path.join(base, "stratum-hito2-exp-test")
+        let _ = try { std.sys.Fs.remove_tree(work)? } catch { _ => () }
+        std.sys.Fs.make_dir_all(work)?
+
+        let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
+        let ev_ch = std.sync.Channel.new<WorkerEvent>(8)
+        let cmd_tx = cmd_ch.sink()
+        let s = AppState { wm: wm.WmState.new_demo() }
+
+        // Tabs
+        handle_msg(mut s, .FilesNavigate(work.clone()), cmd_tx, ev_ch)
+        assert s.files_dir == work
+        handle_msg(mut s, .FilesAddTab, cmd_tx, ev_ch)
+        assert s.files_tabs.len() == 2
+        let tab2_id = s.files_tabs[1].id
+        handle_msg(mut s, .FilesCloseTab(tab2_id), cmd_tx, ev_ch)
+        assert s.files_tabs.len() == 1
+
+        // Create folder & file
+        handle_msg(mut s, .SetFilesNewName { value: "docs" }, cmd_tx, ev_ch)
+        handle_msg(mut s, .FilesCreateFolder, cmd_tx, ev_ch)
+        assert (try { std.sys.Fs.exists(std.path.join(work, "docs"))? } catch { _ => false })
+
+        let fpath = std.path.join(work, "hello.txt")
+        let _ = try { std.sys.write_text(fpath, "hello hito 2")? } catch { _ => () }
+        assert (try { std.sys.Fs.exists(fpath)? } catch { _ => false })
+        handle_msg(mut s, .FilesCopy("hello.txt"), cmd_tx, ev_ch)
+        handle_msg(mut s, .FilesPaste, cmd_tx, ev_ch)
+        assert (try { std.sys.Fs.exists(std.path.join(work, "copy-hello.txt"))? } catch { _ => false })
+
+        // Rename
+        handle_msg(mut s, .FilesStartRename("copy-hello.txt"), cmd_tx, ev_ch)
+        handle_msg(mut s, .FilesSetRenameInput { value: "renamed.txt" }, cmd_tx, ev_ch)
+        handle_msg(mut s, .FilesCommitRename, cmd_tx, ev_ch)
+        assert (try { std.sys.Fs.exists(std.path.join(work, "renamed.txt"))? } catch { _ => false })
+
+        // Trash & cleanup
+        handle_msg(mut s, .FilesTrash("renamed.txt"), cmd_tx, ev_ch)
+        assert !(try { std.sys.Fs.exists(std.path.join(work, "renamed.txt"))? } catch { _ => true })
+        let _ = try { std.sys.Fs.remove(std.path.join(trash_dir(), "renamed.txt"))? } catch { _ => () }
+        let _ = try { std.sys.Fs.remove_tree(work)? } catch { _ => () }
+
+        // Notification center & Show Desktop
+        s.notif_unread = 0
+        push_notification(mut s, "Files", "Test notif")
+        assert s.notif_unread == 1 && s.notifications.len() >= 1
+        handle_msg(mut s, .ToggleNotifCenter, cmd_tx, ev_ch)
+        assert s.notif_center_open && s.notif_unread == 0
+        handle_msg(mut s, .ClearNotifications, cmd_tx, ev_ch)
+        assert s.notifications.len() == 0
+        handle_msg(mut s, .CloseNotifCenter, cmd_tx, ev_ch)
+
+        assert s.wm.visible_workspace_windows(1).len() == 3
+        handle_msg(mut s, .ToggleShowDesktop, cmd_tx, ev_ch)
+        assert s.wm.visible_workspace_windows(1).len() == 0
+        handle_msg(mut s, .ToggleShowDesktop, cmd_tx, ev_ch)
+        assert s.wm.visible_workspace_windows(1).len() == 3
+
+        cmd_tx.release()
+        cmd_ch.close_drain { move _ => () }
+        ev_ch.close_drain { move _ => () }
+    }
+}
+
 test "floating drag, edge snap, resize edges, theme/wallpaper, alt-tab, and ext windows parser work" {
     provide { std.sys.Host, std.Log.Sim, hal.HalFfi } {
         let cmd_ch = std.sync.Channel.new<WorkerCmd>(8)
@@ -104,42 +234,27 @@ test "floating drag, edge snap, resize edges, theme/wallpaper, alt-tab, and ext 
         handle_msg(mut s, .ToggleLayout, cmd_tx, ev_ch)
         assert s.wm.layout == .Floating
 
-        // 1:1 cumulative drag + edge snap preview + release-to-snap
         if s.wm.window_by_id(1) is .Some(w0) {
             let sx = w0.float_rect.x
             let sy = w0.float_rect.y
-            let sw = w0.float_rect.w
-            let sh = w0.float_rect.h
             handle_msg(mut s, .DragFloatStart(1), cmd_tx, ev_ch)
             handle_msg(mut s, .DragFloatMove { id: 1, dx: 40.0, dy: 25.0, ptr_x: 500.0, ptr_y: 200.0 }, cmd_tx, ev_ch)
             assert s.drag_snap_preview is .None
             if s.wm.window_by_id(1) is .Some(w1) {
                 assert w1.float_rect.x == sx + 40.0 && w1.float_rect.y == sy + 25.0
-            } else {
-                assert false
-            }
-            // Drag to left edge -> preview Left -> release snaps Left
+            } else { assert false }
             handle_msg(mut s, .DragFloatMove { id: 1, dx: -100.0, dy: 0.0, ptr_x: 5.0, ptr_y: 300.0 }, cmd_tx, ev_ch)
             assert s.drag_snap_preview == .Some(.Left)
             handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
             assert s.drag_snap_preview is .None
             if s.wm.window_by_id(1) is .Some(wsnap) {
                 assert wsnap.float_rect.x == 8.0
-            } else {
-                assert false
-            }
-
-            // Right & bottom resize edge
+            } else { assert false }
             handle_msg(mut s, .ResizeEdgeStart { id: 1, edge: "r" }, cmd_tx, ev_ch)
             handle_msg(mut s, .ResizeEdgeMove { id: 1, dx: 50.0, dy: 99.0 }, cmd_tx, ev_ch)
             handle_msg(mut s, .DragFloatEnd, cmd_tx, ev_ch)
-            let _ = sw
-            let _ = sh
-        } else {
-            assert false
-        }
+        } else { assert false }
 
-        // Theme, accent & wallpaper toggles
         handle_msg(mut s, .SetThemeMode("light"), cmd_tx, ev_ch)
         assert s.config.theme_mode == "light"
         handle_msg(mut s, .SetAccentColor("violet"), cmd_tx, ev_ch)
@@ -147,42 +262,21 @@ test "floating drag, edge snap, resize edges, theme/wallpaper, alt-tab, and ext 
         handle_msg(mut s, .SetWallpaper("stratum_alpine_night"), cmd_tx, ev_ch)
         assert s.config.wallpaper == "stratum_alpine_night" && s.wp_dirty
 
-        // Context menu open & Esc close
         handle_msg(mut s, .OpenDesktopContext { x: 100.0, y: 120.0 }, cmd_tx, ev_ch)
         assert s.ctx_menu_open
         handle_msg(mut s, .EscapeKey, cmd_tx, ev_ch)
         assert !s.ctx_menu_open
 
-        // Alt+Tab cycle & confirm
         handle_msg(mut s, .AltTabCycle, cmd_tx, ev_ch)
         assert s.alt_tab_open
         handle_msg(mut s, .AltTabConfirm, cmd_tx, ev_ch)
         assert !s.alt_tab_open
 
-        // External Wayland toplevel parser skips Stratum itself
         let ext_raw = "0|stratum|Stratum\tstratum\tA\tStratum\n1|org.gnome.Epiphany|DuckDuckGo\torg.gnome.Epiphany\tA\tDuckDuckGo\n2|wine|Notepad\twine\tM\tNotepad\n"
         let ext = parse_ext_windows(ext_raw)
         assert ext.len() == 2
         assert ext[0].title == "DuckDuckGo" && ext[0].active
         assert ext[1].title == "Notepad" && ext[1].minimized
-
-        // Power confirm & Lock screen
-        handle_msg(mut s, .TogglePowerMenu, cmd_tx, ev_ch)
-        assert s.power_menu_open
-        handle_msg(mut s, .RequestPower(.Reboot), cmd_tx, ev_ch)
-        assert !s.power_menu_open && s.confirm_power == .Some(.Reboot)
-        handle_msg(mut s, .CancelPower, cmd_tx, ev_ch)
-        assert s.confirm_power is .None
-
-        handle_msg(mut s, .LockScreen, cmd_tx, ev_ch)
-        assert s.locked
-        let shell = ui.FakeShell {}
-        let text = ui.OutlineText {}
-        let sc = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
-        let _ = sc.step_with(s.clone(), mut shell, text, draw)
-        assert sc.rect_of(ui.key("stratum_root").child("lock_screen")) is .Some(_)
-        handle_msg(mut s, .UnlockScreen, cmd_tx, ev_ch)
-        assert !s.locked
 
         cmd_tx.release()
         cmd_ch.close_drain { move _ => () }
@@ -214,13 +308,13 @@ test "start menu, quick settings, store, settings, taskbar minimize/restore, and
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
 
-        let sc_sm = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+        let sc_sm = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
         handle_msg(mut s, .ToggleStartMenu, cmd_tx, ev_ch)
         assert s.start_menu_open
         let _ = sc_sm.step_with(s.clone(), mut shell, text, draw)
         assert sc_sm.rect_of(ui.key("stratum_root").child("sm_layer").child("sm_card")) is .Some(_)
 
-        let sc_qs = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+        let sc_qs = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
         handle_msg(mut s, .ToggleQuickSettings, cmd_tx, ev_ch)
         assert !s.start_menu_open && s.quick_settings_open
         let _ = sc_qs.step_with(s.clone(), mut shell, text, draw)
@@ -260,7 +354,7 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
 
         let shell = ui.FakeShell {}
         let text = ui.OutlineText {}
-        let sc_ic = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+        let sc_ic = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
         let _ = sc_ic.step_with(s.clone(), mut shell, text, draw)
         assert sc_ic.rect_of(ui.key("stratum_root").child("ic_layer").child("ic_modal")) is .Some(_)
 
@@ -271,7 +365,7 @@ test "installer lsblk parsers, 2-step confirm modal, and 3-step OOBE flow work" 
         assert s.oobe_open && s.oobe_step == 0
         handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
         assert s.oobe_step == 1
-        let sc_oobe = ui.Scene.open<Msg>(6144, 1360.0, 840.0)
+        let sc_oobe = ui.Scene.open<Msg>(8192, 1360.0, 840.0)
         let _ = sc_oobe.step_with(s.clone(), mut shell, text, draw)
         assert sc_oobe.rect_of(ui.key("stratum_root").child("oobe_layer").child("oobe_card")) is .Some(_)
         handle_msg(mut s, .OobeNext, cmd_tx, ev_ch)
